@@ -262,13 +262,41 @@ function siteRuntime() {
     function fee() { return (!MM && info.type === 'delivery') ? C.fee : 0; }
     function dedupe() { var out = []; lines.forEach(function (l) { var f = null; out.forEach(function (x) { if (key(x) === key(l)) f = x; }); if (f) f.q += l.q; else out.push(l); }); lines = out; }
     // sugestões do carrinho: o que mais sai junto com o que já está no pedido (histórico do restaurante), depois os mais pedidos
-    function sugestoes() {
-      var pop = DATA.pop; if (!pop || !lines.length) return [];
-      var no = {}, seen = {}, out = []; lines.forEach(function (l) { no[l.id] = 1; });
+    // ordem: 1) "combina com" definido pelo restaurante, 2) o que os clientes mais pedem junto, 3) mais pedidos de OUTRA categoria, 4) mais pedidos
+    // base = itens que originam a sugestão (o carrinho, ou o pedido que acabou de ser enviado); nunca sugere o que já está no carrinho ou já foi pedido
+    function sugestoes(base, jaFoi) {
+      base = base || lines; if (!base.length) return [];
+      var pop = DATA.pop || {}, no = {}, seen = {}, out = [], cats = {};
+      base.forEach(function (l) { no[l.id] = 1; var it = DATA.items[l.id]; if (it && it.g != null) cats[it.g] = 1; });
+      lines.forEach(function (l) { no[l.id] = 1; }); (jaFoi || []).forEach(function (id) { no[id] = 1; });
       function push(id) { var it = DATA.items[id]; if (!seen[id] && !no[id] && it && it.v.length <= 1 && unit({ id: id, v: it.v.length ? it.v[0].l : '', a: [] }) != null) { seen[id] = 1; out.push(id); } }
-      lines.forEach(function (l) { ((pop.juntos || {})[l.id] || []).forEach(push); });
-      Object.keys(pop.qtd || {}).sort(function (a, b) { return pop.qtd[b] - pop.qtd[a]; }).forEach(push);
+      base.forEach(function (l) { ((DATA.items[l.id] || {}).s || []).forEach(push); });
+      base.forEach(function (l) { ((pop.juntos || {})[l.id] || []).forEach(push); });
+      var top = Object.keys(pop.qtd || {}).sort(function (a, b) { return pop.qtd[b] - pop.qtd[a]; });
+      top.filter(function (id) { return DATA.items[id] && !cats[DATA.items[id].g]; }).forEach(push);
+      top.forEach(push);
       return out.slice(0, 3);
+    }
+    // logo depois de enviar o pedido da mesa: "combina com o que você pediu" (1 toque leva ao carrinho para enviar)
+    var posEl = null, posT = 0;
+    function posClose() { clearTimeout(posT); if (posEl) { posEl.remove(); posEl = null; } }
+    function jaPediuIds() {
+      var ids = {}, nomes = {}; Object.keys(DATA.items).forEach(function (id) { nomes[DATA.items[id].n] = id; });
+      ((S.est && S.est.pedidos) || []).forEach(function (p) { if (p.status !== 'cancelado') (p.itens || []).forEach(function (i) { if (nomes[i.nome]) ids[nomes[i.nome]] = 1; }); });
+      return Object.keys(ids);
+    }
+    function posSugestao(sent) {
+      posClose(); if (!sent || !sent.length) return;
+      var ids = sugestoes(sent, jaPediuIds()); if (!ids.length) return;
+      var first = DATA.items[sent[0].id], nome = first ? first.n : 'o seu pedido';
+      posEl = el('div', { class: 'pos', role: 'dialog', 'aria-label': 'Sugestões' }, [
+        el('div', { class: 'pos-h' }, [el('b', { text: 'Combina com ' + nome + (sent.length > 1 ? ' e o resto 😋' : ' 😋') }), el('button', { type: 'button', 'aria-label': 'Fechar', text: '✕', onclick: posClose })]),
+        el('div', { class: 'sug-r' }, ids.map(function (id) {
+          var it = DATA.items[id], v = it.v.length ? it.v[0] : null;
+          return el('div', { class: 'sug-i', 'data-pos': id }, [el('b', { text: it.n }), el('span', { text: money(v ? v.p : it.p) }),
+            el('button', { type: 'button', text: '+ Pedir também', onclick: function () { posClose(); add({ id: id, v: v ? v.l : '', a: [], q: 1, o: '', src: 'sugestao' }); bar(); cartSheetMesa(); } })]);
+        }))]);
+      d.body.appendChild(posEl); posT = setTimeout(posClose, 30000);
     }
     function sugBox(onChange) {
       var box = el('div', { class: 'sug' });
@@ -649,7 +677,9 @@ function siteRuntime() {
             p_cliente_token: S.sess.token, p_obs: info.notes || '',
             p_itens: lines.map(function (l) { return { id: l.id, v: l.v || '', a: l.a || [], q: l.q, o: l.o || '', src: l.src || undefined }; })
           }).then(function (r) {
+            var enviado = lines.slice();
             lines.length = 0; info.notes = ''; save(); bar(); close();
+            setTimeout(function () { posSugestao(enviado); }, 900);
             toast((r.pedidos && r.pedidos.length > 1 ? 'Pedidos ' + r.pedidos.map(function (x) { return '#' + x.numero + (x.setor ? ' (' + x.setor + ')' : ''); }).join(' e ') + ' enviados! 🍳' : 'Pedido #' + r.numero + ' enviado! 🍳'));
             refresh();
           }, function (e) {

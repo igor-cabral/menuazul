@@ -696,7 +696,7 @@
   }
 
   /* ---------- painel: Cardápio ---------- */
-  function newItem() { return { id: MenuGen.uid(), name: '', description: '', price: '', image: null, model: null, modelIos: null, featured: false, soldOut: false, hidden: false, variants: [], addons: [], tags: [] }; }
+  function newItem() { return { id: MenuGen.uid(), name: '', description: '', price: '', image: null, model: null, modelIos: null, pairs: [], featured: false, soldOut: false, hidden: false, variants: [], addons: [], tags: [] }; }
 
   function miniImage(it) {
     const input = h('input', { type: 'file', accept: 'image/*', hidden: true });
@@ -799,6 +799,22 @@
     const url = await new Promise((ok, no) => { const f = new FileReader(); f.onload = () => ok('data:' + type + ';base64,' + String(f.result).split(',')[1]); f.onerror = () => no(new Error('Não consegui ler o arquivo')); f.readAsDataURL(new Blob([buf], { type })); });
     return { url, before, after: buf.byteLength };
   }
+  // "Combina com": o prato sugerido ao cliente logo depois de ele pedir este (ex.: Linguiça -> Chope). Até 3; vazio = o sistema aprende com os pedidos
+  function pairsField(it) {
+    if (!Array.isArray(it.pairs)) it.pairs = [];
+    const box = h('div', { class: 'f' });
+    const draw = () => {
+      const all = []; cur.categories.forEach(c => c.items.forEach(x => { if (x.id !== it.id && String(x.name).trim()) all.push(x); }));
+      it.pairs = it.pairs.filter(id => all.some(x => x.id === id));
+      const sel = h('select', { title: 'Escolher o que sugerir' }, h('option', { value: '' }, '+ Escolher prato ou bebida…'), ...all.filter(x => !it.pairs.includes(x.id)).map(x => h('option', { value: x.id }, x.name)));
+      sel.addEventListener('change', () => { if (sel.value && it.pairs.length < 3) { it.pairs.push(sel.value); changed(); draw(); } });
+      box.replaceChildren(h('span', { class: 'f-l' }, 'Combina com (sugerido depois do pedido)'),
+        h('div', { class: 'tagsel' }, it.pairs.map(id => h('button', { type: 'button', class: 'tagb on', title: 'Remover', onclick: () => { it.pairs = it.pairs.filter(x => x !== id); changed(); draw(); } }, (all.find(x => x.id === id) || {}).name + ' ✕'))),
+        it.pairs.length < 3 ? sel : null,
+        h('small', { class: 'muted' }, 'Ex.: na Linguiça, sugira o Chope. Se deixar vazio, o sistema aprende com o que os clientes pedem juntos.'));
+    };
+    draw(); return box;
+  }
   function model3dField(it) {
     const box = h('div', { class: 'f' });
     const row = (kind, label, accept, hint) => {
@@ -884,7 +900,7 @@
       h('span', { style: 'flex:1' }),
       h('button', { class: 'icon', title: 'Excluir produto', onclick: () => { cat.items.splice(ii, 1); changed(); renderPanel(true); } }, '🗑'));
 
-    const more = h('div', { class: 'imore', hidden: !open }, desc, model3dField(it), varsWrap, addonsWrap, tags, h('div', { class: 'flags' }, flag('featured', '★ Destaque'), flag('soldOut', 'Esgotado'), flag('hidden', 'Ocultar do cardápio')), acts);
+    const more = h('div', { class: 'imore', hidden: !open }, desc, pairsField(it), model3dField(it), varsWrap, addonsWrap, tags, h('div', { class: 'flags' }, flag('featured', '★ Destaque'), flag('soldOut', 'Esgotado'), flag('hidden', 'Ocultar do cardápio')), acts);
     return h('div', { class: 'item', dataset: { id: it.id } }, row, more);
   }
 

@@ -175,7 +175,7 @@ const MenuGen = (function () {
       id: c.id || uid(), name: c.name || '', description: c.description || '', schedule: normWin(c.schedule),
       items: (c.items || []).map(i => ({
         id: i.id || uid(), name: i.name || '', description: i.description || '', price: i.price == null ? '' : i.price,
-        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
+        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, pairs: Array.isArray(i.pairs) ? i.pairs.filter(x => typeof x === 'string' && x).slice(0, 3) : [], featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
         variants: (i.variants || []).map(v => ({ label: v.label || '', price: v.price == null ? '' : v.price })),
         addons: (i.addons || []).map(a => ({ label: a.label || '', price: a.price == null ? '' : a.price })),
         tags: (i.tags || []).filter(t => TAGS[t])
@@ -349,6 +349,10 @@ footer{text-align:center;color:var(--muted);font-size:.82rem;padding:38px 16px 1
 .sug-r{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
 .sug-i{flex:0 0 auto;min-width:140px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
 .sug-i b{font-size:.9rem}.sug-i span{color:var(--muted);font-size:.84rem}
+.pos{position:fixed;left:12px;right:12px;bottom:84px;z-index:40;max-width:560px;margin:0 auto;background:var(--surface);color:var(--text,inherit);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 34px rgba(0,0,0,.28);padding:12px 14px;animation:up .28s ease}
+.pos-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.pos-h b{font-size:.95rem}
+.pos-h button{border:0;background:none;font-size:1.1rem;cursor:pointer;color:var(--muted);padding:2px 6px}
+.pos .sug-r{padding-bottom:0}
 .sug-i button{border:0;border-radius:99px;padding:7px 12px;font-weight:700;cursor:pointer;background:var(--primary);color:var(--on-primary)}
 .achips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .achips button{border:1px dashed var(--primary);background:transparent;color:var(--text);border-radius:99px;padding:4px 10px;font-size:.78rem;cursor:pointer}
@@ -527,6 +531,9 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         .sort((a, b) => pop.qtd[b.id] - pop.qtd[a.id]).slice(0, 2).forEach(i => hot.add(i.id)));
     }
 
+    // "combina com": ids de pratos (só os que existem e têm botão de pedido) e a categoria de cada um
+    const catOf = {}, exists = {};
+    cats.forEach((cat, k) => cat.items.forEach(i => { catOf[i.id] = k; exists[i.id] = !i.soldOut && !i.hidden; }));
     const itemHtml = (it, win) => {
       const vars = it.variants.filter(v => String(v.label).trim() || String(v.price).trim());
       const adds = it.addons.filter(a => String(a.label).trim());
@@ -543,7 +550,8 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         if (vars.length ? cv.length > 0 : !isNaN(bp)) {
           menuData.items[it.id] = {
             n: it.name, p: vars.length ? null : bp, v: cv, w: win || undefined,
-            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) }))
+            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })),
+            g: catOf[it.id], s: (it.pairs || []).filter(x => x !== it.id && exists[x])
           };
           btn = '<button type="button" class="add" data-add="' + esc(it.id) + '">+ Adicionar</button>';
         }

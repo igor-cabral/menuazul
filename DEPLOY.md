@@ -101,3 +101,7 @@ Mudou preço/foto? Edite no editor e publique de novo. O restaurante marca "esgo
 4. **Impressão:** KDS e caixa têm o botão **📄 58/80 mm** (vale por aparelho). O caixa imprime a conta com a taxa de entrega e os dados do cliente. A impressão sem janela de confirmação continua exigindo o Chrome/Edge com `--kiosk-printing`.
 5. **Garçom:** banner vermelho/verde com "Entendi", alarme que se repete a cada 10 s até confirmar (ou abrir a mesa), tela sempre ligada e botão "Ativar avisos" (notificação do sistema com o app em segundo plano). Com a **tela bloqueada** só funciona push de verdade (Web Push), que fica para a próxima etapa.
 6. **Página inicial:** reescrita como página de apresentação. Para o botão "Quero para o meu restaurante" abrir o seu WhatsApp, acrescente `whatsapp: '55479...'` dentro de `brand` em `web/config.js` (sem isso o botão leva ao seu site).
+
+## Sugestões depois do pedido ("Combina com")
+
+No editor, em cada prato (área expandida), o campo **Combina com** aceita até 3 pratos/bebidas. Ao enviar um pedido pela mesa, o cliente vê um cartão "Combina com …" com botão **+ Pedir também** (ex.: pediu Linguiça → sugere Chope). Se o campo estiver vazio, o sistema usa o que os clientes mais pedem juntos e, depois, os mais pedidos de outra categoria. Itens já pedidos ou esgotados não são sugeridos. Não exige mudança no SQL; basta republicar o cardápio.
