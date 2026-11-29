@@ -434,7 +434,7 @@
         const r = await fetch('/api/ia', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sess.token, pergunta: q, dias, historico: hist }) });
         let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
         if (r.status === 401) { esp.remove(); return call('admin_ia_status').catch(() => {}); }
-        if (!r.ok) { esp.className = 'ia-m erro'; esp.replaceChildren(j.error || 'Não foi possível responder agora. Tente de novo.'); if (j.restante != null) cotaTxt(j.restante, j.limite); else if (r.status === 429) cotaTxt(0, 0); return; }
+        if (!r.ok) { esp.className = 'ia-m erro'; esp.replaceChildren(j.error || 'Não foi possível responder agora. Tente de novo.', j.detalhe ? h('small', { class: 'mut', style: 'display:block;margin-top:6px;word-break:break-word' }, 'Detalhe técnico: ' + j.detalhe) : null); if (j.restante != null) cotaTxt(j.restante, j.limite); else if (r.status === 429) cotaTxt(0, 0); return; }
         esp.replaceChildren(...texto(j.resposta)); hist.push({ role: 'user', text: q }, { role: 'model', text: j.resposta }); hist = hist.slice(-6);
         cotaTxt(j.restante, j.limite);
       } catch (e) { esp.className = 'ia-m erro'; esp.replaceChildren('Sem conexão. Sua pergunta não foi descontada, tente de novo.'); }
