@@ -6,8 +6,8 @@
   "scripts": {
     "build": "node build.mjs",
     "build:web": "node build-web.mjs",
-    "dev:web": "npm run build:web && wrangler dev",
-    "deploy": "npm run build:web && wrangler deploy",
+    "dev:web": "wrangler dev",
+    "deploy": "wrangler deploy",
     "test": "npm run test:sql && npm run test:e2e",
     "test:sql": "node test/sql.mjs && node test/seguranca-admin.mjs",
     "test:e2e": "node build.mjs && node test/plataforma.mjs && node test/publicar.mjs && node test/smoke.mjs",
