@@ -151,7 +151,7 @@ const MenuGen = (function () {
       contact: { whatsapp: '', instagram: '', phone: '', address: '', mapsUrl: '', hours: '', tz: 'America/Sao_Paulo', schedule: defaultSchedule() },
       options: {
         showSearch: true, showOpenStatus: true,
-        cartEnabled: true, typeDelivery: true, typePickup: true, typeDinein: false,
+        cartEnabled: true, entregaSistema: false, typeDelivery: true, typePickup: true, typeDinein: false,
         deliveryFee: '', minOrder: '', payments: 'Pix, Cartão, Dinheiro',
         orderButton: true, itemOrderButton: false, platformBrand: true, showPopular: true, offHours: 'show', googleReview: '',
         orderMessage: 'Olá! Gostaria de fazer um pedido:',
@@ -175,7 +175,7 @@ const MenuGen = (function () {
       id: c.id || uid(), name: c.name || '', description: c.description || '', schedule: normWin(c.schedule),
       items: (c.items || []).map(i => ({
         id: i.id || uid(), name: i.name || '', description: i.description || '', price: i.price == null ? '' : i.price,
-        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
+        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, pairs: Array.isArray(i.pairs) ? i.pairs.filter(x => typeof x === 'string' && x).slice(0, 3) : [], featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
         variants: (i.variants || []).map(v => ({ label: v.label || '', price: v.price == null ? '' : v.price })),
         addons: (i.addons || []).map(a => ({ label: a.label || '', price: a.price == null ? '' : a.price })),
         tags: (i.tags || []).filter(t => TAGS[t])
@@ -349,6 +349,10 @@ footer{text-align:center;color:var(--muted);font-size:.82rem;padding:38px 16px 1
 .sug-r{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
 .sug-i{flex:0 0 auto;min-width:140px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
 .sug-i b{font-size:.9rem}.sug-i span{color:var(--muted);font-size:.84rem}
+.pos{position:fixed;left:12px;right:12px;bottom:84px;z-index:40;max-width:560px;margin:0 auto;background:var(--surface);color:var(--text,inherit);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 34px rgba(0,0,0,.28);padding:12px 14px;animation:up .28s ease}
+.pos-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.pos-h b{font-size:.95rem}
+.pos-h button{border:0;background:none;font-size:1.1rem;cursor:pointer;color:var(--muted);padding:2px 6px}
+.pos .sug-r{padding-bottom:0}
 .sug-i button{border:0;border-radius:99px;padding:7px 12px;font-weight:700;cursor:pointer;background:var(--primary);color:var(--on-primary)}
 .achips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .achips button{border:1px dashed var(--primary);background:transparent;color:var(--text);border-radius:99px;padding:4px 10px;font-size:.78rem;cursor:pointer}
@@ -454,7 +458,9 @@ footer a{text-decoration:underline;text-underline-offset:3px}
     const cardStyle = pick(t.cardStyle, CARDS, 'border');
     const catStyle = pick(t.catStyle, CATS, 'plain');
     const mesa = opts.mesa && opts.mesa.url && opts.mesa.codigo ? opts.mesa : null; // modo mesa (só no site da plataforma)
-    const cartOn = !!(o.cartEnabled && (wa || mesa));
+    // delivery/retirada direto no sistema (KDS e caixa): só no site da plataforma e se o restaurante ligou a opção no editor
+    const dlv = !mesa && o.entregaSistema && opts.entrega && opts.entrega.url && opts.entrega.slug ? opts.entrega : null;
+    const cartOn = !!(o.cartEnabled && (wa || mesa || dlv));
     const rast = opts.rastreio && opts.rastreio.url && opts.rastreio.slug ? opts.rastreio : (mesa ? { url: mesa.url, key: mesa.key, slug: mesa.slug } : null); // contagem de uso do 3D/AR (só no site publicado; a prévia do editor não conta)
 
     const name = d.name || 'Cardápio';
@@ -482,6 +488,7 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       sched: (hasSched && o.showOpenStatus) ? c.schedule.map(s => ({ o: s.open ? 1 : 0, f: s.from, t: s.to })) : [],
       items: {},
       cart: null,
+      dlv: dlv ? { url: String(dlv.url).replace(/\/+$/, ''), key: dlv.key, slug: dlv.slug } : null,
       pop: pop && cartOn ? { qtd: pop.qtd, juntos: pop.juntos || {}, ad: pop.adicionais || {} } : null,
       sys: mesa ? { url: String(mesa.url).replace(/\/+$/, ''), key: mesa.key, slug: mesa.slug, codigo: mesa.codigo, nome: d.name || '', logo: logoSrc || '', review: reviewUrl } : null
     };
@@ -524,6 +531,9 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         .sort((a, b) => pop.qtd[b.id] - pop.qtd[a.id]).slice(0, 2).forEach(i => hot.add(i.id)));
     }
 
+    // "combina com": ids de pratos (só os que existem e têm botão de pedido) e a categoria de cada um
+    const catOf = {}, exists = {};
+    cats.forEach((cat, k) => cat.items.forEach(i => { catOf[i.id] = k; exists[i.id] = !i.soldOut && !i.hidden; }));
     const itemHtml = (it, win) => {
       const vars = it.variants.filter(v => String(v.label).trim() || String(v.price).trim());
       const adds = it.addons.filter(a => String(a.label).trim());
@@ -540,7 +550,8 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         if (vars.length ? cv.length > 0 : !isNaN(bp)) {
           menuData.items[it.id] = {
             n: it.name, p: vars.length ? null : bp, v: cv, w: win || undefined,
-            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) }))
+            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })),
+            g: catOf[it.id], s: (it.pairs || []).filter(x => x !== it.id && exists[x])
           };
           btn = '<button type="button" class="add" data-add="' + esc(it.id) + '">+ Adicionar</button>';
         }
@@ -625,7 +636,7 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       '<footer>' + (o.footerText ? '<p>' + escBr(o.footerText) + '</p>' : '') + reviewHtml + credit + platformBand + '</footer>' +
       ((!cartOn && o.orderButton && wa) ? '<a class="fab" href="' + orderLink(o.orderMessage) + '" target="_blank" rel="noopener">' + ICON.wa + 'Fazer pedido</a>' : '') +
       '<script type="application/json" id="menu-data">' + dataJson + '<\/script>' +
-      '<script>' + (mesa || rast ? 'var makeApi=' + makeApi.toString() + ';' : '') + '(' + siteRuntime.toString() + ')();<\/script></body></html>';
+      '<script>' + (mesa || rast || dlv ? 'var makeApi=' + makeApi.toString() + ';' : '') + '(' + siteRuntime.toString() + ')();<\/script></body></html>';
   }
 
 
