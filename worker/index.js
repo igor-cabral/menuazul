@@ -26,7 +26,7 @@ async function rpc(env, nome, args) {
 
 // tenta os modelos em ordem (GEMINI_MODEL aceita vários separados por vírgula): se um estiver sem cota (429) ou não existir (404), vai para o próximo
 async function gemini(env, sistema, historico) {
-  const modelos = String(env.GEMINI_MODEL || 'gemini-2.5-flash-lite').split(',').map(s => s.trim()).filter(Boolean);
+  const modelos = String(env.GEMINI_MODEL || 'gemini-3.8-flash').split(',').map(s => s.trim()).filter(Boolean);
   let ultimo = 0, detalhe = '';
   for (const m of modelos) {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(m) + ':generateContent', {
@@ -37,11 +37,11 @@ async function gemini(env, sistema, historico) {
       const j = await r.json();
       const txt = ((((j.candidates || [])[0] || {}).content || {}).parts || []).map(p => p.text || '').join('').trim();
       if (txt) return txt;
-      ultimo = 502; detalhe = m + ': resposta vazia ou bloqueada (' + ((j.promptFeedback || {}).blockReason || (((j.candidates || [])[0] || {}).finishReason) || 'sem motivo') + ')'; continue;
+      ultimo = 502; detalhe += (detalhe ? ' | ' : '') + m + ': resposta vazia ou bloqueada (' + ((j.promptFeedback || {}).blockReason || (((j.candidates || [])[0] || {}).finishReason) || 'sem motivo') + ')'; continue;
     }
     ultimo = r.status;
     let corpo = ''; try { const ej = await r.json(); corpo = String((ej.error && ej.error.message) || '').slice(0, 220); } catch (x) { /* sem corpo */ }
-    detalhe = m + ': HTTP ' + r.status + (corpo ? ' - ' + corpo : '');
+    detalhe += (detalhe ? ' | ' : '') + m + ': HTTP ' + r.status + (corpo ? ' - ' + corpo.slice(0, 110) : '');
     if (r.status !== 429 && r.status !== 404 && r.status !== 503) break;
   }
   const e = new Error(ultimo === 429 ? 'A IA gratuita está no limite agora. Tente de novo em alguns minutos (essa pergunta não foi descontada).' : 'A IA não respondeu agora. Tente de novo (essa pergunta não foi descontada).');

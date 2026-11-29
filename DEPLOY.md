@@ -116,7 +116,7 @@ Para ativar:
 1. Rode o `sql/schema.sql` de novo no Supabase (cria `ia_uso`, a coluna `restaurantes.ia_limite_semana` e as funções `admin_ia_*`).
 2. Crie uma chave em https://aistudio.google.com/apikey (plano gratuito).
 3. Cloudflare > Worker `menuazul` > **Settings > Variables and Secrets** > Add > tipo **Secret**, nome `GEMINI_API_KEY`, valor = a chave. (Nunca coloque a chave no GitHub nem no `wrangler.jsonc`.)
-4. Modelos: `GEMINI_MODEL` no `wrangler.jsonc` aceita vários, separados por vírgula (o próximo é tentado quando o anterior está sem cota). Confira no AI Studio quais modelos e quantas requisições por dia o plano gratuito oferece hoje; esses números mudam.
+4. Modelos: `GEMINI_MODEL` no `wrangler.jsonc` aceita vários, separados por vírgula (o próximo é tentado quando o anterior está sem cota). O Google aposenta modelos (o `gemini-2.5-flash` já não atende contas novas): se o painel mostrar "HTTP 404 ... no longer available", troque pelo modelo que ele recomendar. Confira no AI Studio quais modelos e quantas requisições por dia o plano gratuito oferece hoje; esses números mudam.
 5. Limite por restaurante (padrão **15 perguntas por semana**, renova na segunda-feira): `update restaurantes set ia_limite_semana = 30 where slug = 'pizza-boa';` (0 desliga).
 
 Atenção: no plano gratuito do Gemini, o Google pode usar os dados enviados para melhorar os produtos dele. Por isso só vão dados agregados. Cite o uso de IA (Google Gemini) na Política de Privacidade e nos Termos. A cota gratuita é do seu projeto, somada entre todos os restaurantes: se o uso crescer, ative o faturamento no AI Studio (centavos por pergunta) ou reduza o limite semanal.
