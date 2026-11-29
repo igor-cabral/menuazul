@@ -91,3 +91,32 @@ Mudou preço/foto? Edite no editor e publique de novo. O restaurante marca "esgo
 
 ## Testes
 `npm test` (banco, plataforma, publicação e editor) e `npm run test:worker` (build + rotas servidas pelo Worker local). Não cobrem o Supabase/Cloudflare reais: no primeiro uso confira login em `/admin`, publicar uma foto e um pedido de ponta a ponta.
+
+
+## Delivery e retirada no sistema, impressão, alertas do garçom
+
+1. **Rode `sql/schema.sql` de novo no Supabase** (é seguro repetir). Ele cria `mesas.tipo`, `comandas.canal/contato/taxa_entrega`, `publico_pedir_delivery` e `caixa_delivery`.
+2. **Ligar por restaurante:** no editor, aba Opções, marque "Receber delivery e retirada no sistema" e **publique de novo**. Taxa de entrega, pedido mínimo, formas de pagamento e os tipos aceitos (entrega/retirada) vêm do cardápio publicado e são conferidos no servidor.
+3. **Como funciona:** o cliente monta o pedido em `/<slug>/menu`, informa nome, telefone, endereço e pagamento. O pedido cai no KDS (cartão com 🛵 Entrega ou 🛍 Retirada, telefone, endereço e troco) e na aba **Delivery** do caixa, que cuida do pagamento e do "Concluir pedido". O cliente acompanha pelo botão "🧾 Meu pedido". Limites: 3 pedidos por telefone em 30 min e 40 em 10 min por restaurante.
+4. **Impressão:** KDS e caixa têm o botão **📄 58/80 mm** (vale por aparelho). O caixa imprime a conta com a taxa de entrega e os dados do cliente. A impressão sem janela de confirmação continua exigindo o Chrome/Edge com `--kiosk-printing`.
+5. **Garçom:** banner vermelho/verde com "Entendi", alarme que se repete a cada 10 s até confirmar (ou abrir a mesa), tela sempre ligada e botão "Ativar avisos" (notificação do sistema com o app em segundo plano). Com a **tela bloqueada** só funciona push de verdade (Web Push), que fica para a próxima etapa.
+6. **Página inicial:** reescrita como página de apresentação. Para o botão "Quero para o meu restaurante" abrir o seu WhatsApp, acrescente `whatsapp: '55479...'` dentro de `brand` em `web/config.js` (sem isso o botão leva ao seu site).
+
+## Sugestões depois do pedido ("Combina com")
+
+No editor, em cada prato (área expandida), o campo **Combina com** aceita até 3 pratos/bebidas. Ao enviar um pedido pela mesa, o cliente vê um cartão "Combina com …" com botão **+ Pedir também** (ex.: pediu Linguiça → sugere Chope). Se o campo estiver vazio, o sistema usa o que os clientes mais pedem juntos e, depois, os mais pedidos de outra categoria. Itens já pedidos ou esgotados não são sugeridos. Não exige mudança no SQL; basta republicar o cardápio.
+
+## Assistente de IA (Gemini)
+
+Painel do restaurante > **Assistente IA** (só administrador; some se a mensalidade estiver em atraso, como Relatórios). O dono pergunta sobre vendas, horários, combinações e promoções; a IA recebe só números agregados do restaurante (vendas, horários, pratos, preços), **sem nome, telefone ou endereço de clientes**.
+
+Como funciona: o navegador chama `POST /api/ia` (Worker `worker/index.js`) com o token da sessão. O Worker chama `admin_ia_contexto` no Supabase (valida a sessão, aplica o limite semanal, consome 1 pergunta e devolve os dados) e só então chama o Gemini. Se o Gemini falhar, a pergunta é devolvida (`admin_ia_devolver`).
+
+Para ativar:
+1. Rode o `sql/schema.sql` de novo no Supabase (cria `ia_uso`, a coluna `restaurantes.ia_limite_semana` e as funções `admin_ia_*`).
+2. Crie uma chave em https://aistudio.google.com/apikey (plano gratuito).
+3. Cloudflare > Worker `menuazul` > **Settings > Variables and Secrets** > Add > tipo **Secret**, nome `GEMINI_API_KEY`, valor = a chave. (Nunca coloque a chave no GitHub nem no `wrangler.jsonc`.)
+4. Modelos: `GEMINI_MODEL` no `wrangler.jsonc` aceita vários, separados por vírgula (o próximo é tentado quando o anterior está sem cota). Confira no AI Studio quais modelos e quantas requisições por dia o plano gratuito oferece hoje; esses números mudam.
+5. Limite por restaurante (padrão **15 perguntas por semana**, renova na segunda-feira): `update restaurantes set ia_limite_semana = 30 where slug = 'pizza-boa';` (0 desliga).
+
+Atenção: no plano gratuito do Gemini, o Google pode usar os dados enviados para melhorar os produtos dele. Por isso só vão dados agregados. Cite o uso de IA (Google Gemini) na Política de Privacidade e nos Termos. A cota gratuita é do seu projeto, somada entre todos os restaurantes: se o uso crescer, ative o faturamento no AI Studio (centavos por pergunta) ou reduza o limite semanal.
