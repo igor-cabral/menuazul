@@ -120,3 +120,12 @@ Para ativar:
 5. Limite por restaurante (padrão **15 perguntas por semana**, renova na segunda-feira): `update restaurantes set ia_limite_semana = 30 where slug = 'pizza-boa';` (0 desliga).
 
 Atenção: no plano gratuito do Gemini, o Google pode usar os dados enviados para melhorar os produtos dele. Por isso só vão dados agregados. Cite o uso de IA (Google Gemini) na Política de Privacidade e nos Termos. A cota gratuita é do seu projeto, somada entre todos os restaurantes: se o uso crescer, ative o faturamento no AI Studio (centavos por pergunta) ou reduza o limite semanal.
+
+### Assistente IA: respostas em streaming, ações e desfazer
+
+- **Streaming:** o texto aparece aos poucos (o Worker usa `streamGenerateContent`). O Worker espera no máximo 20 s pelo primeiro trecho e 20 s entre trechos (`GEMINI_TIMEOUT_MS`); se um modelo travar ou der erro, tenta o próximo da lista `GEMINI_MODEL`. Se falhar antes de mostrar qualquer coisa, a pergunta é devolvida. O dono tem os botões **Parar** e **Tentar de novo**.
+- **Ações com botão:** a IA pode propor um **combo** ou uma **promoção temporária** (desconto de 5% a 50%, de 1 hora a 30 dias, opcionalmente só em certos dias/horários, ex.: happy hour). Aparece um cartão com **Aplicar**: nada acontece sem o clique. O servidor valida tudo de novo (`admin_ia_acao`), o resultado vale na hora para os clientes e dá para **Desfazer** (`admin_ia_desfazer`); a lista "Ações aplicadas pela IA" fica no fim da tela.
+- **Como a promoção funciona:** o desconto vale no preço base/opção do item, não nos adicionais; no site aparece o preço antigo riscado e um selo; o pedido cobra o preço com desconto e a promoção vence sozinha. O Editor de cardápio mostra "Promoção ativa" com o botão **Encerrar agora**.
+- **Como o combo funciona:** vira um item novo na categoria "Combos" (criada no topo, com destaque), com preço menor que a soma de 2 a 6 itens de preço único. Limites desta versão: o combo vai para o setor (cozinha/bar) do primeiro item e **não fica esgotado sozinho** se um dos itens acabar.
+- Se o Editor de cardápio estiver aberto em outra aba durante uma ação, recarregue-o antes de publicar de novo (ele sobrescreve o cardápio com o que tem na tela).
+- **Para ativar:** rode o `sql/schema.sql` de novo (coluna `cardapio.promo`, tabela `ia_acoes`, funções `admin_ia_acao`, `admin_ia_desfazer`, `admin_ia_acoes`) (republicar o cardápio não é necessário). Testes: `npm run test:ia` (Worker) e `test/ia_acoes.sql` (banco, rode com `psql`).
