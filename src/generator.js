@@ -114,6 +114,15 @@ const MenuGen = (function () {
              from: hm.test(w.from) ? w.from : '11:00', to: hm.test(w.to) ? w.to : '15:00' };
   }
   const winOf = cat => cat && cat.schedule && cat.schedule.on ? { dias: cat.schedule.days, de: cat.schedule.from, ate: cat.schedule.to } : null;
+  /* promoção temporária do item: { pct (1..90, desconto no preço base/opções, não nos adicionais), ate (ISO, vence sozinha), w? (janela diária {dias,de,ate}) } */
+  function normPromo(p) {
+    if (!p || typeof p !== 'object') return null;
+    const pct = Math.round(Number(p.pct)), t = Date.parse(p.ate);
+    if (!(pct >= 1 && pct <= 90) || isNaN(t)) return null;
+    const hm = /^([01]\d|2[0-3]):[0-5]\d$/, w = p.w && typeof p.w === 'object' && hm.test(p.w.de) && hm.test(p.w.ate)
+      ? { dias: [...new Set((p.w.dias || []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort(), de: p.w.de, ate: p.w.ate } : null;
+    return { pct, ate: String(p.ate), w };
+  }
   const REVIEW_HOSTS = /(^|\.)(google\.com(\.br)?|g\.page|goo\.gl|g\.co|share\.google)$/i;
   // só aceita link https de domínios do Google (avaliação / Maps)
   function safeReview(u) { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && REVIEW_HOSTS.test(x.hostname) ? x.href : ''; } catch (e) { return ''; } }
@@ -178,7 +187,9 @@ const MenuGen = (function () {
         image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, pairs: Array.isArray(i.pairs) ? i.pairs.filter(x => typeof x === 'string' && x).slice(0, 3) : [], featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
         variants: (i.variants || []).map(v => ({ label: v.label || '', price: v.price == null ? '' : v.price })),
         addons: (i.addons || []).map(a => ({ label: a.label || '', price: a.price == null ? '' : a.price })),
-        tags: (i.tags || []).filter(t => TAGS[t])
+        tags: (i.tags || []).filter(t => TAGS[t]),
+        promo: normPromo(i.promo),
+        combo: Array.isArray(i.combo) ? i.combo.filter(x => typeof x === 'string' && x).slice(0, 6) : []
       }))
     }));
     return o;
@@ -301,6 +312,8 @@ a.chip:hover{border-color:var(--primary)}
 .variants{list-style:none;padding:0;margin-top:10px;width:100%;display:grid;gap:5px}
 .variants li{display:flex;justify-content:space-between;gap:12px;font-size:.9rem;border-bottom:1px dashed var(--line);padding-bottom:4px}
 .variants b{color:var(--primary);white-space:nowrap}
+.price s,.variants s{color:var(--muted);font-weight:400;font-size:.85em;margin-right:6px}
+.promo-tag{margin-top:6px;font-size:.74rem;font-weight:800;color:#b45309;background:#fef3c7;border-radius:999px;padding:3px 10px;width:max-content;max-width:100%}
 .sold{margin-top:auto;padding-top:10px;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .item.soldout .item-body>*:not(.sold){opacity:.55}
 .item.soldout .thumb{opacity:.45;filter:grayscale(1)}
@@ -538,9 +551,12 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       const vars = it.variants.filter(v => String(v.label).trim() || String(v.price).trim());
       const adds = it.addons.filter(a => String(a.label).trim());
       let priceHtml = '';
+      const pr = it.promo && Date.parse(it.promo.ate) > Date.now() ? { p: it.promo.pct, ate: Date.parse(it.promo.ate), w: it.promo.w || undefined } : null; // vence sozinha (o servidor confere de novo)
+      const dp = n => pr && !isNaN(n) ? ' data-p="' + n + '"' : '';
       if (it.soldOut) priceHtml = '<div class="sold">Esgotado</div>';
-      else if (vars.length) priceHtml = '<ul class="variants">' + vars.map(v => '<li><span>' + esc(v.label) + '</span><b>' + esc(fmtPrice(v.price)) + '</b></li>').join('') + '</ul>';
-      else if (String(it.price).trim()) priceHtml = '<div class="price">' + esc(fmtPrice(it.price)) + '</div>';
+      else if (vars.length) priceHtml = '<ul class="variants">' + vars.map(v => '<li><span>' + esc(v.label) + '</span><b' + dp(parsePrice(v.price)) + '>' + esc(fmtPrice(v.price)) + '</b></li>').join('') + '</ul>';
+      else if (String(it.price).trim()) priceHtml = '<div class="price"' + dp(parsePrice(it.price)) + '>' + esc(fmtPrice(it.price)) + '</div>';
+      if (pr && !it.soldOut && priceHtml) priceHtml += '<div class="promo-tag" hidden></div>';
 
       /* carrinho */
       let btn = '';
@@ -551,7 +567,7 @@ footer a{text-decoration:underline;text-underline-offset:3px}
           menuData.items[it.id] = {
             n: it.name, p: vars.length ? null : bp, v: cv, w: win || undefined,
             a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })),
-            g: catOf[it.id], s: (it.pairs || []).filter(x => x !== it.id && exists[x])
+            g: catOf[it.id], s: (it.pairs || []).filter(x => x !== it.id && exists[x]), pr: pr || undefined
           };
           btn = '<button type="button" class="add" data-add="' + esc(it.id) + '">+ Adicionar</button>';
         }
@@ -572,7 +588,7 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         ? '<button type="button" class="thumb3d" data-3d="' + esc(it.id) + '" aria-label="Ver ' + esc(it.name) + ' em 3D">' + imTag + '<span class="b3d"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21 7.5v9l-9 5-9-5v-9z"/><path d="M3 7.5l9 5 9-5M12 12.5v9"/></svg>3D</span></button>' : imTag;
       const pill3d = has3d && !imTag ? '<button type="button" class="pill3d" data-3d="' + esc(it.id) + '">Ver em 3D</button>' : '';
       const search = norm(it.name + ' ' + it.description + ' ' + it.tags.map(k => TAGS[k][1]).join(' '));
-      return '<article class="item' + (it.featured ? ' featured' : '') + (it.soldOut ? ' soldout' : '') + '" data-s="' + esc(search) + '">' +
+      return '<article class="item' + (it.featured ? ' featured' : '') + (it.soldOut ? ' soldout' : '') + '" data-s="' + esc(search) + '"' + (pr ? ' data-pr="' + esc(JSON.stringify(pr)) + '"' : '') + '>' +
         '<div class="item-body"><h3>' + esc(it.name) + (it.featured ? '<span class="badge">Destaque</span>' : '') + (hot.has(it.id) ? '<span class="badge hot">🔥 Mais pedido</span>' : '') + '</h3>' +
         tagsHtml + (it.description ? '<p class="desc">' + escBr(it.description) + '</p>' : '') + addsHtml + priceHtml + pill3d + btn + '</div>' + im + '</article>';
     };
@@ -653,7 +669,8 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       out.push({
         id: it.id, nome: it.name, preco: it.variants.length ? 0 : bp, variantes: vs,
         adicionais: it.addons.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })).filter(a => a.l),
-        esgotado: !!it.soldOut, janela
+        esgotado: !!it.soldOut, janela,
+        promo: it.promo ? { pct: it.promo.pct, ate: it.promo.ate, janela: it.promo.w } : null
       });
     }));
     return out;

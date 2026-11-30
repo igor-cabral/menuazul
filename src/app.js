@@ -815,6 +815,19 @@
     };
     draw(); return box;
   }
+  // promoção temporária (criada pelo Assistente IA no painel): aqui só aparece e pode ser encerrada; vence sozinha
+  function promoField(it) {
+    const box = h('div', { class: 'f' });
+    const draw = () => {
+      const pr = it.promo, vivo = pr && Date.parse(pr.ate) > Date.now();
+      if (!vivo) { box.hidden = true; return; }
+      box.hidden = false;
+      box.replaceChildren(h('span', { class: 'f-l' }, 'Promoção ativa'),
+        h('div', { class: 'row' }, h('span', {}, '🔥 -' + pr.pct + '% até ' + new Date(pr.ate).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })),
+          h('button', { type: 'button', class: 'btn sec sm', onclick: () => { it.promo = null; changed(); draw(); } }, 'Encerrar agora')));
+    };
+    draw(); return box;
+  }
   function model3dField(it) {
     const box = h('div', { class: 'f' });
     const row = (kind, label, accept, hint) => {
@@ -900,7 +913,7 @@
       h('span', { style: 'flex:1' }),
       h('button', { class: 'icon', title: 'Excluir produto', onclick: () => { cat.items.splice(ii, 1); changed(); renderPanel(true); } }, '🗑'));
 
-    const more = h('div', { class: 'imore', hidden: !open }, desc, pairsField(it), model3dField(it), varsWrap, addonsWrap, tags, h('div', { class: 'flags' }, flag('featured', '★ Destaque'), flag('soldOut', 'Esgotado'), flag('hidden', 'Ocultar do cardápio')), acts);
+    const more = h('div', { class: 'imore', hidden: !open }, desc, pairsField(it), promoField(it), model3dField(it), varsWrap, addonsWrap, tags, h('div', { class: 'flags' }, flag('featured', '★ Destaque'), flag('soldOut', 'Esgotado'), flag('hidden', 'Ocultar do cardápio')), acts);
     return h('div', { class: 'item', dataset: { id: it.id } }, row, more);
   }
 

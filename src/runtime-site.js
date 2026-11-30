@@ -207,11 +207,15 @@ function siteRuntime() {
     var KEY = 'gc-cart:' + (MM ? 'm:' + MESA : location.pathname), lines = [], info = {};
     try { var sv = JSON.parse(localStorage.getItem(KEY) || '{}'); lines = sv.lines || []; info = sv.info || {}; } catch (e) {}
     function save() { try { localStorage.setItem(KEY, JSON.stringify({ lines: lines, info: info })); } catch (e) {} }
+    // promoção temporária: desconto % no preço base/opção (não nos adicionais), em centavos inteiros (igual ao servidor, que é quem manda)
+    function prAtivo(pr) { return !!pr && Date.now() < pr.ate && (!pr.w || inWin(pr.w)); }
+    function comDesc(p, pr) { return prAtivo(pr) ? Math.round(Math.round(p * 100) * (100 - pr.p) / 100) / 100 : p; }
     function unit(l) {
       var it = DATA.items[l.id]; if (!it) return null;
       var p = it.p;
       if (it.v.length) { var v = null; it.v.forEach(function (x) { if (x.l === l.v) v = x; }); if (!v) return null; p = v.p; }
       if (p == null) return null;
+      p = comDesc(p, it.pr);
       (l.a || []).forEach(function (al) { it.a.forEach(function (x) { if (x.l === al) p += x.p; }); });
       return p;
     }
@@ -259,6 +263,22 @@ function siteRuntime() {
       });
     }
     applyWin(); setInterval(applyWin, 60000);
+    // vitrine das promoções: preço antigo riscado + selo; vence sozinha
+    function applyPromo() {
+      [].forEach.call(d.querySelectorAll('article[data-pr]'), function (a) {
+        var pr; try { pr = JSON.parse(a.getAttribute('data-pr')); } catch (e) { return; }
+        var on = prAtivo(pr), vivo = Date.now() < pr.ate;
+        [].forEach.call(a.querySelectorAll('[data-p]'), function (e) {
+          var n = Number(e.getAttribute('data-p')); e.textContent = '';
+          if (on) { var s = d.createElement('s'); s.textContent = money(n); e.appendChild(s); e.appendChild(d.createTextNode(money(comDesc(n, pr)))); } else e.textContent = money(n);
+        });
+        var tag = a.querySelector('.promo-tag'); if (!tag) return;
+        tag.hidden = !vivo;
+        if (vivo) tag.textContent = on ? '🔥 -' + pr.p + '% até ' + new Date(pr.ate).toLocaleString('pt-BR', { timeZone: DATA.tz || 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' às')
+          : '🕒 -' + pr.p + '% ' + winText(pr.w);
+      });
+    }
+    applyPromo(); setInterval(applyPromo, 30000);
     function fee() { return (!MM && info.type === 'delivery') ? C.fee : 0; }
     function dedupe() { var out = []; lines.forEach(function (l) { var f = null; out.forEach(function (x) { if (key(x) === key(l)) f = x; }); if (f) f.q += l.q; else out.push(l); }); lines = out; }
     // sugestões do carrinho: o que mais sai junto com o que já está no pedido (histórico do restaurante), depois os mais pedidos
@@ -293,7 +313,7 @@ function siteRuntime() {
         el('div', { class: 'pos-h' }, [el('b', { text: 'Combina com ' + nome + (sent.length > 1 ? ' e o resto 😋' : ' 😋') }), el('button', { type: 'button', 'aria-label': 'Fechar', text: '✕', onclick: posClose })]),
         el('div', { class: 'sug-r' }, ids.map(function (id) {
           var it = DATA.items[id], v = it.v.length ? it.v[0] : null;
-          return el('div', { class: 'sug-i', 'data-pos': id }, [el('b', { text: it.n }), el('span', { text: money(v ? v.p : it.p) }),
+          return el('div', { class: 'sug-i', 'data-pos': id }, [el('b', { text: it.n }), el('span', { text: money(unit({ id: id, v: v ? v.l : '', a: [] })) }),
             el('button', { type: 'button', text: '+ Pedir também', onclick: function () { posClose(); add({ id: id, v: v ? v.l : '', a: [], q: 1, o: '', src: 'sugestao' }); bar(); cartSheetMesa(); } })]);
         }))]);
       d.body.appendChild(posEl); posT = setTimeout(posClose, 30000);
@@ -306,7 +326,7 @@ function siteRuntime() {
         box.appendChild(el('h4', { text: 'Que tal adicionar?' }));
         box.appendChild(el('div', { class: 'sug-r' }, ids.map(function (id) {
           var it = DATA.items[id], v = it.v.length ? it.v[0] : null;
-          return el('div', { class: 'sug-i', 'data-sug': id }, [el('b', { text: it.n }), el('span', { text: money(v ? v.p : it.p) }),
+          return el('div', { class: 'sug-i', 'data-sug': id }, [el('b', { text: it.n }), el('span', { text: money(unit({ id: id, v: v ? v.l : '', a: [] })) }),
             el('button', { type: 'button', text: '+ Adicionar', onclick: function () { add({ id: id, v: v ? v.l : '', a: [], q: 1, o: '', src: 'sugestao' }); onChange(); } })]);
         })));
       };

@@ -254,6 +254,8 @@ end $$;
 -- ---------- cardápio por horário ----------
 -- janela = {"dias":[0..6] (0 = domingo; vazio = todos), "de":"HH:MM", "ate":"HH:MM"}; "de" maior que "ate" atravessa a meia-noite.
 alter table cardapio add column if not exists janela jsonb;
+-- promo = {"pct":20,"ate":"2026-12-05T23:00:00Z","janela":{"dias":[],"de":"18:00","ate":"20:00"}|null}: desconto % no preço base/opção enquanto ate > agora (e dentro da janela, se houver)
+alter table cardapio add column if not exists promo jsonb;
 alter table comandas add column if not exists chamados_n int not null default 0;          -- limite de chamados ao garçom
 alter table comandas add column if not exists chamados_desde timestamptz;
 
@@ -1008,9 +1010,10 @@ begin
   if not found then raise exception 'Restaurante não encontrado'; end if;
   v_old := (select coalesce(jsonb_object_agg(id, setor_id), '{}'::jsonb) from cardapio where restaurante_id = p_rest and setor_id is not null);
   delete from cardapio where restaurante_id = p_rest;
-  insert into cardapio (restaurante_id, id, nome, preco, variantes, adicionais, esgotado, setor_id, janela)
-  select p_rest, x.id, x.nome, x.preco, coalesce(x.variantes, '[]'::jsonb), coalesce(x.adicionais, '[]'::jsonb), coalesce(x.esgotado, false), (v_old ->> x.id)::uuid, case when jsonb_typeof(x.janela) = 'object' then x.janela end
-  from jsonb_to_recordset(p_itens) as x(id text, nome text, preco numeric, variantes jsonb, adicionais jsonb, esgotado boolean, janela jsonb);
+  insert into cardapio (restaurante_id, id, nome, preco, variantes, adicionais, esgotado, setor_id, janela, promo)
+  select p_rest, x.id, x.nome, x.preco, coalesce(x.variantes, '[]'::jsonb), coalesce(x.adicionais, '[]'::jsonb), coalesce(x.esgotado, false), (v_old ->> x.id)::uuid, case when jsonb_typeof(x.janela) = 'object' then x.janela end,
+         case when jsonb_typeof(x.promo) = 'object' and (x.promo->>'pct')::int between 1 and 90 and (x.promo->>'ate')::timestamptz is not null then x.promo end
+  from jsonb_to_recordset(p_itens) as x(id text, nome text, preco numeric, variantes jsonb, adicionais jsonb, esgotado boolean, janela jsonb, promo jsonb);
   get diagnostics v_n = row_count;
   return jsonb_build_object('itens', v_n);
 end $$;
@@ -1034,9 +1037,10 @@ begin
   update restaurantes set cardapio = p_modelo, publicado_em = now() where id = s.restaurante_id;
   v_old := (select coalesce(jsonb_object_agg(id, setor_id), '{}'::jsonb) from cardapio where restaurante_id = s.restaurante_id and setor_id is not null);
   delete from cardapio where restaurante_id = s.restaurante_id;
-  insert into cardapio (restaurante_id, id, nome, preco, variantes, adicionais, esgotado, setor_id, janela)
-  select s.restaurante_id, x.id, x.nome, x.preco, coalesce(x.variantes, '[]'::jsonb), coalesce(x.adicionais, '[]'::jsonb), coalesce(x.esgotado, false), (v_old ->> x.id)::uuid, case when jsonb_typeof(x.janela) = 'object' then x.janela end
-  from jsonb_to_recordset(p_itens) as x(id text, nome text, preco numeric, variantes jsonb, adicionais jsonb, esgotado boolean, janela jsonb);
+  insert into cardapio (restaurante_id, id, nome, preco, variantes, adicionais, esgotado, setor_id, janela, promo)
+  select s.restaurante_id, x.id, x.nome, x.preco, coalesce(x.variantes, '[]'::jsonb), coalesce(x.adicionais, '[]'::jsonb), coalesce(x.esgotado, false), (v_old ->> x.id)::uuid, case when jsonb_typeof(x.janela) = 'object' then x.janela end,
+         case when jsonb_typeof(x.promo) = 'object' and (x.promo->>'pct')::int between 1 and 90 and (x.promo->>'ate')::timestamptz is not null then x.promo end
+  from jsonb_to_recordset(p_itens) as x(id text, nome text, preco numeric, variantes jsonb, adicionais jsonb, esgotado boolean, janela jsonb, promo jsonb);
   get diagnostics v_n = row_count;
   return jsonb_build_object('itens', v_n);
 end $$;
@@ -1079,6 +1083,10 @@ begin
       v_pre := v_row.preco; v_var := null;
     end if;
     if v_pre is null then raise exception 'Item sem preço: %', v_row.nome; end if;
+    -- promoção temporária (só no preço base/opção; adicionais não têm desconto). Mesmo arredondamento do site: centavos inteiros.
+    if v_row.promo is not null and (v_row.promo->>'ate')::timestamptz > now() and _na_janela(v_row.promo->'janela', v_fuso) then
+      v_pre := round(v_pre * (100 - (v_row.promo->>'pct')::int) / 100.0, 2);
+    end if;
 
     v_adlist := '[]'::jsonb;
     for v_lbl in select jsonb_array_elements_text(coalesce(v_it->'a', '[]'::jsonb)) loop
@@ -1364,7 +1372,12 @@ begin
          where l.restaurante_id = p_rest and l.esgotado and (l.em at time zone p_fuso)::date between v_de and v_ate
          group by 1 order by 2 desc limit 10) r),
     'cardapio', (select coalesce(jsonb_agg(r), '[]'::jsonb) from (
-        select nome, preco, esgotado from cardapio where restaurante_id = p_rest order by nome limit 120) r));
+        select id, nome, case when jsonb_array_length(variantes) = 0 then preco end as preco,
+               case when jsonb_array_length(variantes) > 0 then (select jsonb_agg(jsonb_build_object('opcao', x->>'l', 'preco', (x->>'p')::numeric)) from jsonb_array_elements(variantes) x) end as opcoes,
+               esgotado,
+               case when promo is not null and (promo->>'ate')::timestamptz > now() then jsonb_build_object('desconto_pct', (promo->>'pct')::int, 'ate', promo->>'ate', 'janela', promo->'janela') end as promocao
+          from cardapio where restaurante_id = p_rest order by nome limit 120) r),
+    'agora_local', to_char(now() at time zone p_fuso, 'YYYY-MM-DD HH24:MI Dy'));
 end $$;
 
 -- consome 1 pergunta da semana (atômico) e devolve o nome do restaurante + os dados; o Worker usa isto antes de chamar o Gemini
@@ -1405,6 +1418,157 @@ begin
   v_sem := date_trunc('week', now() at time zone r.fuso)::date;
   select qtd into v_qtd from ia_uso where restaurante_id = r.id and semana = v_sem;
   return jsonb_build_object('limite', r.ia_limite_semana, 'restante', greatest(0, r.ia_limite_semana - coalesce(v_qtd, 0)), 'renova_em', v_sem + 7);
+end $$;
+
+-- ---------- ações propostas pela IA e confirmadas pelo dono (combo, promoção temporária), com desfazer ----------
+-- A IA só PROPÕE: nada acontece sem o clique do dono, que chama admin_ia_acao com a própria sessão. Tudo é validado aqui no servidor.
+create table if not exists ia_acoes (
+  id uuid primary key default gen_random_uuid(),
+  restaurante_id uuid not null references restaurantes(id) on delete cascade,
+  tipo text not null check (tipo in ('combo', 'promocao')),
+  resumo text not null,
+  params jsonb not null,
+  antes jsonb not null default '{}',     -- o que existia antes (para desfazer)
+  criado_em timestamptz not null default now(),
+  desfeito_em timestamptz
+);
+create index if not exists ia_acoes_rest on ia_acoes (restaurante_id, criado_em desc);
+alter table ia_acoes enable row level security;
+
+-- troca campos de UM item dentro do modelo do cardápio publicado (restaurantes.cardapio)
+create or replace function _modelo_item_set(p_m jsonb, p_id text, p_patch jsonb) returns jsonb
+language sql immutable set search_path = public, pg_temp as $$
+  select jsonb_set(p_m, '{categories}', coalesce((
+    select jsonb_agg(jsonb_set(c, '{items}', coalesce((
+        select jsonb_agg(case when i->>'id' = p_id then i || p_patch else i end order by o)
+          from jsonb_array_elements(coalesce(c->'items', '[]'::jsonb)) with ordinality t(i, o)), '[]'::jsonb)) order by co)
+      from jsonb_array_elements(coalesce(p_m->'categories', '[]'::jsonb)) with ordinality u(c, co)), '[]'::jsonb))
+$$;
+
+create or replace function _preco_br(p numeric) returns text
+language sql immutable set search_path = public, pg_temp as $$ select replace(to_char(p, 'FM999990.00'), '.', ',') $$;
+
+create or replace function admin_ia_acao(p_token uuid, p_tipo text, p_params jsonb) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s staff_sessoes; r restaurantes; v_ids text[]; v_id text; v_n int; v_nome text; v_preco numeric; v_soma numeric := 0; v_desc text;
+  v_setor uuid; v_novo text; v_item jsonb; v_cat int; v_modelo jsonb; v_pct int; v_horas int; v_ate timestamptz; v_jan jsonb; v_promo jsonb;
+  v_antes jsonb := '{}'::jsonb; v_res text; v_acao uuid; v_nomes text[] := '{}'; row_c cardapio;
+begin
+  s := _sessao(p_token, array['admin']);
+  perform _premium(s.restaurante_id);
+  select * into r from restaurantes where id = s.restaurante_id for update;
+  if r.cardapio is null then raise exception 'Publique o cardápio antes.'; end if;
+  if p_params is null or jsonb_typeof(p_params) <> 'object' then raise exception 'Ação inválida'; end if;
+  v_modelo := r.cardapio;
+  v_ids := array(select distinct jsonb_array_elements_text(coalesce(p_params->'itens', '[]'::jsonb)));
+  if (select count(*) from ia_acoes where restaurante_id = r.id and criado_em > now() - interval '1 hour') >= 20 then raise exception 'Muitas ações seguidas. Aguarde um pouco.'; end if;
+
+  if p_tipo = 'combo' then
+    v_n := coalesce(array_length(v_ids, 1), 0);
+    if v_n < 2 or v_n > 6 then raise exception 'Um combo precisa de 2 a 6 itens.'; end if;
+    v_nome := left(trim(coalesce(p_params->>'nome', '')), 60);
+    if length(v_nome) < 3 then raise exception 'Dê um nome ao combo.'; end if;
+    v_preco := round((p_params->>'preco')::numeric, 2);
+    if v_preco is null or v_preco <= 0 or v_preco > 9999 then raise exception 'Preço do combo inválido.'; end if;
+    if exists (select 1 from cardapio where restaurante_id = r.id and lower(nome) = lower(v_nome)) then raise exception 'Já existe um item chamado "%".', v_nome; end if;
+    foreach v_id in array v_ids loop
+      select * into row_c from cardapio where restaurante_id = r.id and id = v_id;
+      if not found then raise exception 'Item não encontrado no cardápio publicado.'; end if;
+      if jsonb_array_length(row_c.variantes) > 0 or row_c.preco is null then raise exception '"%" tem opções de tamanho; use itens de preço único no combo.', row_c.nome; end if;
+      if row_c.esgotado then raise exception '"%" está esgotado.', row_c.nome; end if;
+      v_soma := v_soma + row_c.preco; v_nomes := v_nomes || row_c.nome;
+      if v_setor is null then v_setor := row_c.setor_id; end if;
+    end loop;
+    if v_preco >= v_soma then raise exception 'O combo precisa custar menos que os itens separados (R$ %).', _preco_br(v_soma); end if;
+    v_novo := 'cb-' || substr(md5(gen_random_uuid()::text), 1, 8);
+    v_desc := left(nullif(trim(coalesce(p_params->>'descricao', '')), ''), 200);
+    v_desc := coalesce(v_desc, 'Inclui: ' || array_to_string(v_nomes, ' + ')) ;
+    v_item := jsonb_build_object('id', v_novo, 'name', v_nome, 'description', v_desc, 'price', _preco_br(v_preco), 'image', null, 'model', null, 'modelIos', null,
+                                 'pairs', '[]'::jsonb, 'featured', true, 'soldOut', false, 'hidden', false, 'variants', '[]'::jsonb, 'addons', '[]'::jsonb,
+                                 'tags', '[]'::jsonb, 'promo', null, 'combo', to_jsonb(v_ids));
+    -- categoria "Combos" (cria no topo se não existir)
+    select o - 1 into v_cat from jsonb_array_elements(coalesce(v_modelo->'categories', '[]'::jsonb)) with ordinality t(c, o) where lower(trim(c->>'name')) = 'combos' limit 1;
+    if v_cat is null then
+      v_modelo := jsonb_set(v_modelo, '{categories}', jsonb_build_array(jsonb_build_object('id', 'cat-combos', 'name', 'Combos', 'description', '',
+                  'schedule', jsonb_build_object('on', false, 'days', '[]'::jsonb, 'from', '11:00', 'to', '15:00'), 'items', jsonb_build_array(v_item))) || coalesce(v_modelo->'categories', '[]'::jsonb));
+    else
+      v_modelo := jsonb_set(v_modelo, array['categories', v_cat::text, 'items'], jsonb_build_array(v_item) || coalesce(v_modelo->'categories'->v_cat->'items', '[]'::jsonb));
+    end if;
+    insert into cardapio (restaurante_id, id, nome, preco, variantes, adicionais, esgotado, setor_id) values (r.id, v_novo, v_nome, v_preco, '[]', '[]', false, v_setor);
+    v_antes := jsonb_build_object('item', v_novo);
+    v_res := 'Combo "' || v_nome || '" por R$ ' || _preco_br(v_preco) || ' (' || array_to_string(v_nomes, ' + ') || ')';
+
+  elsif p_tipo = 'promocao' then
+    v_n := coalesce(array_length(v_ids, 1), 0);
+    if v_n < 1 or v_n > 12 then raise exception 'Escolha de 1 a 12 itens para a promoção.'; end if;
+    v_pct := (p_params->>'pct')::int;
+    if v_pct is null or v_pct < 5 or v_pct > 50 then raise exception 'O desconto deve ficar entre 5%% e 50%%.'; end if;
+    v_horas := coalesce((p_params->>'horas')::int, 0);
+    if v_horas < 1 or v_horas > 720 then raise exception 'A duração deve ficar entre 1 hora e 30 dias.'; end if;
+    v_ate := now() + make_interval(hours => v_horas);
+    v_jan := p_params->'janela';
+    if v_jan is not null and jsonb_typeof(v_jan) = 'object' then
+      if coalesce(v_jan->>'de', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' or coalesce(v_jan->>'ate', '') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$' then raise exception 'Horário da promoção inválido.'; end if;
+      v_jan := jsonb_build_object('dias', coalesce((select jsonb_agg(distinct d::int order by d::int) from jsonb_array_elements_text(coalesce(v_jan->'dias', '[]'::jsonb)) d where d ~ '^[0-6]$'), '[]'::jsonb),
+                                  'de', v_jan->>'de', 'ate', v_jan->>'ate');
+    else v_jan := null; end if;
+    v_promo := jsonb_build_object('pct', v_pct, 'ate', to_char(v_ate at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'));
+    if v_jan is not null then v_promo := v_promo || jsonb_build_object('janela', v_jan); end if;
+    foreach v_id in array v_ids loop
+      select * into row_c from cardapio where restaurante_id = r.id and id = v_id;
+      if not found then raise exception 'Item não encontrado no cardápio publicado.'; end if;
+      v_antes := v_antes || jsonb_build_object(v_id, row_c.promo);
+      v_nomes := v_nomes || row_c.nome;
+      update cardapio set promo = v_promo where restaurante_id = r.id and id = v_id;
+      v_modelo := _modelo_item_set(v_modelo, v_id, jsonb_build_object('promo', jsonb_strip_nulls(jsonb_build_object('pct', v_pct, 'ate', v_promo->>'ate', 'w', v_jan))));
+    end loop;
+    v_res := v_pct || '% de desconto em ' || array_to_string(v_nomes, ', ') || ' até ' || to_char(v_ate at time zone r.fuso, 'DD/MM HH24:MI')
+             || case when v_jan is not null then ' (só ' || _janela_texto(v_jan) || ')' else '' end;
+  else
+    raise exception 'Ação desconhecida';
+  end if;
+
+  update restaurantes set cardapio = v_modelo, publicado_em = now() where id = r.id;
+  insert into ia_acoes (restaurante_id, tipo, resumo, params, antes) values (r.id, p_tipo, v_res, p_params, v_antes) returning id into v_acao;
+  return jsonb_build_object('ok', true, 'id', v_acao, 'resumo', v_res);
+end $$;
+
+create or replace function admin_ia_desfazer(p_token uuid, p_acao uuid) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s staff_sessoes; r restaurantes; a ia_acoes; v_modelo jsonb; k text; v_val jsonb;
+begin
+  s := _sessao(p_token, array['admin']);
+  select * into r from restaurantes where id = s.restaurante_id for update;
+  select * into a from ia_acoes where id = p_acao and restaurante_id = r.id;
+  if not found then raise exception 'Ação não encontrada.'; end if;
+  if a.desfeito_em is not null then raise exception 'Esta ação já foi desfeita.'; end if;
+  v_modelo := coalesce(r.cardapio, '{}'::jsonb);
+  if a.tipo = 'combo' then
+    k := a.antes->>'item';
+    delete from cardapio where restaurante_id = r.id and id = k;
+    v_modelo := jsonb_set(v_modelo, '{categories}', coalesce((select jsonb_agg(jsonb_set(c, '{items}', coalesce((
+        select jsonb_agg(i order by o) from jsonb_array_elements(coalesce(c->'items', '[]'::jsonb)) with ordinality t(i, o) where i->>'id' <> k), '[]'::jsonb)) order by co)
+      from jsonb_array_elements(coalesce(v_modelo->'categories', '[]'::jsonb)) with ordinality u(c, co)), '[]'::jsonb));
+  else
+    for k, v_val in select * from jsonb_each(a.antes) loop
+      update cardapio set promo = case when jsonb_typeof(v_val) = 'object' then v_val end where restaurante_id = r.id and id = k;
+      v_modelo := _modelo_item_set(v_modelo, k, jsonb_build_object('promo', case when jsonb_typeof(v_val) = 'object'
+        then jsonb_strip_nulls(jsonb_build_object('pct', (v_val->>'pct')::int, 'ate', v_val->>'ate', 'w', v_val->'janela')) end));
+    end loop;
+  end if;
+  update restaurantes set cardapio = v_modelo, publicado_em = now() where id = r.id;
+  update ia_acoes set desfeito_em = now() where id = a.id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function admin_ia_acoes(p_token uuid) returns jsonb
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare s staff_sessoes;
+begin
+  s := _sessao(p_token, array['admin']);
+  return coalesce((select jsonb_agg(jsonb_build_object('id', id, 'tipo', tipo, 'resumo', resumo, 'criado_em', criado_em, 'desfeito', desfeito_em is not null,
+      'encerrada', tipo = 'promocao' and desfeito_em is null and not exists (select 1 from jsonb_each(q.antes) e join cardapio c on c.restaurante_id = q.restaurante_id and c.id = e.key where c.promo is not null and (c.promo->>'ate')::timestamptz > now()))
+      order by criado_em desc) from (select * from ia_acoes where restaurante_id = s.restaurante_id order by criado_em desc limit 10) q), '[]'::jsonb);
 end $$;
 
 -- ---------- setores de KDS (admin) ----------
@@ -1951,7 +2115,7 @@ grant execute on function
   admin_mesas(uuid), admin_criar_mesas(uuid, int), admin_salvar_mesa(uuid, uuid, text, boolean), admin_apagar_mesa(uuid, uuid),
   admin_novo_codigo_mesa(uuid, uuid), admin_config_get(uuid), admin_config_set(uuid, numeric, boolean),
   admin_usuarios(uuid), admin_usuario_salvar(uuid, uuid, text, text, text, text, boolean),
-  admin_itens(uuid), admin_item_esgotado(uuid, text, boolean), admin_cardapio_get(uuid), admin_publicar(uuid, jsonb, jsonb), admin_relatorio(uuid, date, date), admin_cobranca(uuid), admin_ia_contexto(uuid, int), admin_ia_devolver(uuid), admin_ia_status(uuid), admin_termos_status(uuid), admin_termos_aceitar(uuid, text), _foto_ok(text), _modelo_ok(text), publico_3d_evento(text, text, text),
+  admin_itens(uuid), admin_item_esgotado(uuid, text, boolean), admin_cardapio_get(uuid), admin_publicar(uuid, jsonb, jsonb), admin_relatorio(uuid, date, date), admin_cobranca(uuid), admin_ia_contexto(uuid, int), admin_ia_devolver(uuid), admin_ia_status(uuid), admin_ia_acao(uuid, text, jsonb), admin_ia_desfazer(uuid, uuid), admin_ia_acoes(uuid), admin_termos_status(uuid), admin_termos_aceitar(uuid, text), _foto_ok(text), _modelo_ok(text), publico_3d_evento(text, text, text),
   publico_chamar_garcom(uuid), publico_populares(text), publico_pedir_delivery(text, text, text, text, text, text, text, jsonb, text), caixa_delivery(uuid, text), admin_setores(uuid), admin_setor_salvar(uuid, uuid, text), admin_setor_padrao(uuid, uuid), admin_setor_excluir(uuid, uuid), admin_setor_itens(uuid, jsonb), admin_usuario_setor(uuid, text, uuid), garcom_mesas(uuid, text), garcom_mesa(uuid, uuid, text), garcom_itens(uuid), garcom_pedir(uuid, uuid, jsonb, text), garcom_entregar(uuid, uuid), garcom_atender(uuid, uuid)
 to anon, authenticated;
 

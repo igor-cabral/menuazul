@@ -411,42 +411,122 @@
     btns[1].click();
   }
 
-  /* ----- painel: assistente de IA (Gemini, via Worker /api/ia; a chave nunca chega ao navegador) ----- */
+  /* ----- painel: assistente de IA (Gemini via Worker /api/ia, em streaming; a chave nunca chega ao navegador) ----- */
   function pIA(box, call, info, sess) {
-    const SUG = ['Qual o melhor horário para fazer uma promoção?', 'O que posso combinar com meus pratos mais vendidos?', 'Quais pratos estão parados e o que fazer com eles?', 'Como aumentar o ticket médio?', 'Resuma como foram minhas vendas.'];
-    let hist = [], busy = false, dias = 30;
+    const SUG = ['Qual o melhor horário para fazer uma promoção?', 'Crie um combo com meus pratos mais vendidos', 'Quais pratos estão parados e o que fazer com eles?', 'Como aumentar o ticket médio?', 'Resuma como foram minhas vendas.'];
+    const PENSA = ['Lendo suas vendas…', 'Conferindo os horários de pico…', 'Procurando combinações…', 'Pensando em promoções…', 'Calculando preços…'];
+    const ONDA = '<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10Q25 0 50 10T100 10T150 10T200 10V20H0Z"/></svg>';
+    let hist = [], busy = false, dias = 30, ultima = '', ctrl = null, parou = false;
     const log = h('div', { class: 'ia-log', 'aria-live': 'polite' });
     const cota = h('span', { class: 'mut', id: 'ia-cota' }, '');
     const ta = h('textarea', { id: 'ia-q', rows: 2, maxlength: 600, placeholder: 'Pergunte sobre suas vendas, combinações, promoções…' });
     const send = h('button', { class: 'btn', id: 'ia-send', type: 'button' }, 'Perguntar');
     const per = h('select', { id: 'ia-dias', title: 'Período dos dados' }, [[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias']].map(([v, l]) => h('option', { value: v, selected: v === 30 }, l)));
     per.addEventListener('change', () => { dias = Number(per.value); });
+    // ícone do MenuAzul com o mar se movendo (para quando a IA termina)
+    const mar = mini => { const m = h('span', { class: 'mar on' + (mini ? ' mini' : ''), 'aria-hidden': 'true' }, h('img', { class: 'mar-s', src: BRAND.symbol, alt: '' }), h('span', { class: 'mar-w w1' }), h('span', { class: 'mar-w w2' })); m.querySelectorAll('.mar-w').forEach(x => { x.innerHTML = ONDA; }); return m; };
     // texto seguro: só **negrito** e listas com "-"; nada de HTML vindo da IA
     const inline = t => String(t).split(/(\*\*[^*]+\*\*)/).map(x => /^\*\*[^*]+\*\*$/.test(x) ? h('b', {}, x.slice(2, -2)) : x);
     const texto = t => { const out = []; let ul = null; String(t).split('\n').forEach(l => { const m = l.match(/^\s*[-*•]\s+(.*)/); if (m) { if (!ul) { ul = h('ul', {}); out.push(ul); } ul.append(h('li', {}, inline(m[1]))); } else { ul = null; if (l.trim()) out.push(h('p', {}, inline(l))); } }); return out; };
     const msg = (cls, kids) => { const m = h('div', { class: 'ia-m ' + cls }, kids); log.append(m); m.scrollIntoView({ block: 'nearest' }); return m; };
-    const cotaTxt = (r, l) => { cota.textContent = r == null ? '' : 'Restam ' + r + ' de ' + l + ' perguntas esta semana'; send.disabled = busy || r === 0; };
-    async function perguntar(q) {
-      q = String(q || '').trim(); if (q.length < 2 || busy) return;
-      busy = true; send.disabled = true; ta.value = ''; sug.remove();
-      msg('eu', q); const esp = msg('ia', h('span', { class: 'mut' }, 'Analisando seus dados…'));
-      try {
-        const r = await fetch('/api/ia', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sess.token, pergunta: q, dias, historico: hist }) });
-        let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
-        if (r.status === 401) { esp.remove(); return call('admin_ia_status').catch(() => {}); }
-        if (!r.ok) { esp.className = 'ia-m erro'; esp.replaceChildren(j.error || 'Não foi possível responder agora. Tente de novo.', j.detalhe ? h('small', { class: 'mut', style: 'display:block;margin-top:6px;word-break:break-word' }, 'Detalhe técnico: ' + j.detalhe) : null); if (j.restante != null) cotaTxt(j.restante, j.limite); else if (r.status === 429) cotaTxt(0, 0); return; }
-        esp.replaceChildren(...texto(j.resposta)); hist.push({ role: 'user', text: q }, { role: 'model', text: j.resposta }); hist = hist.slice(-6);
-        cotaTxt(j.restante, j.limite);
-      } catch (e) { esp.className = 'ia-m erro'; esp.replaceChildren('Sem conexão. Sua pergunta não foi descontada, tente de novo.'); }
-      finally { busy = false; send.disabled = false; call('admin_ia_status').then(s => cotaTxt(s.restante, s.limite)).catch(() => {}); ta.focus(); }
+    const cotaTxt = (r, l) => { cota.textContent = r == null ? '' : 'Restam ' + r + ' de ' + l + ' perguntas esta semana'; if (!busy) send.disabled = r === 0; };
+    const setBusy = b => { busy = b; box.setAttribute('aria-busy', b ? 'true' : 'false'); send.textContent = b ? 'Parar' : 'Perguntar'; send.classList.toggle('sec', b); send.disabled = false; };
+
+    /* ----- ações propostas pela IA: só acontecem com o clique do dono, e dá para desfazer ----- */
+    const histBox = h('details', { class: 'ia-hist' }, h('summary', {}, 'Ações aplicadas pela IA'), h('div', { class: 'ia-hist-l' }));
+    function desfazerBtn(id, onOk) {
+      const b = h('button', { class: 'btn sec sm', type: 'button' }, '↩ Desfazer');
+      b.addEventListener('click', async () => { b.disabled = true; try { await call('admin_ia_desfazer', { p_acao: id }); onOk(); atualizaHist(); } catch (e) { b.disabled = false; toast(e.message); } });
+      return b;
     }
-    send.addEventListener('click', () => perguntar(ta.value));
-    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); perguntar(ta.value); } });
+    function atualizaHist() {
+      call('admin_ia_acoes').then(l => {
+        const alvo = histBox.querySelector('.ia-hist-l'); histBox.hidden = !l.length;
+        alvo.replaceChildren(...l.map(a => h('div', { class: 'ia-hist-i' }, h('div', { class: 'g' }, h('b', {}, a.tipo === 'combo' ? '🍽️ Combo' : '🔥 Promoção'), h('p', {}, a.resumo), h('small', { class: 'mut' }, new Date(a.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' · ' + (a.desfeito ? 'desfeita' : a.encerrada ? 'encerrada' : 'ativa'))),
+          !a.desfeito && !a.encerrada ? desfazerBtn(a.id, () => {}) : null)));
+      }).catch(() => {});
+    }
+    function cartao(a) {
+      const ok = h('button', { class: 'btn sm', type: 'button' }, a.botao || 'Aplicar'), no = h('button', { class: 'btn sec sm', type: 'button' }, 'Agora não'), st = h('div', { class: 'ia-erro-t' });
+      const card = h('div', { class: 'ia-acao', 'data-tipo': a.tipo }, h('b', {}, (a.tipo === 'combo' ? '🍽️ ' : '🔥 ') + a.titulo), a.linhas.map(l => h('p', {}, l)), h('div', { class: 'row' }, ok, no), st);
+      no.addEventListener('click', () => card.remove());
+      ok.addEventListener('click', async () => {
+        ok.disabled = no.disabled = true; st.textContent = 'Aplicando…';
+        try {
+          const r = await call('admin_ia_acao', { p_tipo: a.tipo, p_params: a.params });
+          card.classList.add('feito');
+          card.replaceChildren(h('b', {}, '✅ Aplicado'), h('p', {}, r.resumo), h('p', { class: 'mut' }, 'Já vale no cardápio dos clientes. Se o Editor de cardápio estiver aberto em outra aba, recarregue-o antes de publicar de novo.'),
+            h('div', { class: 'row' }, desfazerBtn(r.id, () => card.replaceChildren(h('b', {}, '↩ Desfeito'), h('p', { class: 'mut' }, 'O cardápio voltou ao que era.')))));
+          atualizaHist();
+        } catch (e) { ok.disabled = no.disabled = false; st.textContent = e.message; }
+      });
+      return card;
+    }
+
+    /* ----- pergunta em streaming ----- */
+    async function perguntar(q, refaz) {
+      q = String(q || '').trim(); if (q.length < 2 || busy) return;
+      ultima = q; ta.value = ''; sug.remove(); log.querySelectorAll('.ia-m.erro').forEach(x => x.remove());
+      if (!refaz) msg('eu', q);
+      setBusy(true);
+      const fase = h('span', { class: 'pensa-t' }, PENSA[0]); let pi = 0;
+      const rod = setInterval(() => { pi = (pi + 1) % PENSA.length; fase.classList.remove('in'); void fase.offsetWidth; fase.textContent = PENSA[pi]; fase.classList.add('in'); }, 2400);
+      const bol = msg('ia pensa', [mar(false), fase]);
+      let acc = '', txtEl = null, avatar = null, caret = null, raf = 0, fim = false, erro = null, cards = [];
+      const desenha = () => { raf = 0; if (!txtEl) return; txtEl.replaceChildren(...texto(acc)); if (!fim) { caret = h('span', { class: 'caret' }); (txtEl.lastElementChild || txtEl).append(caret); } bol.scrollIntoView({ block: 'nearest' }); };
+      const comecou = () => { if (txtEl) return; clearInterval(rod); bol.className = 'ia-m ia'; avatar = mar(true); txtEl = h('div', { class: 'ia-txt' }); bol.replaceChildren(avatar, txtEl); };
+      ctrl = new AbortController(); let dog = 0; const arma = () => { clearTimeout(dog); dog = setTimeout(() => ctrl.abort(), 40000); }; arma();
+      let exp = false; parou = false;
+      try {
+        const r = await fetch('/api/ia', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sess.token, pergunta: q, dias, historico: hist }), signal: ctrl.signal });
+        if (!(r.headers.get('content-type') || '').includes('event-stream')) {
+          let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
+          if (r.status === 401) exp = true;
+          erro = { erro: j.error || 'Não foi possível responder agora. Tente de novo.', detalhe: j.detalhe, restante: j.restante, limite: j.limite, semTentar: r.status === 429 || r.status === 403 };
+        } else {
+          const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+          for (;;) {
+            const { done, value } = await rd.read(); if (done) break; arma();
+            buf += dec.decode(value, { stream: true });
+            let k; while ((k = buf.indexOf('\n\n')) >= 0) {
+              const bloco = buf.slice(0, k); buf = buf.slice(k + 2);
+              const l = bloco.split('\n').find(x => x.startsWith('data:')); if (!l) continue;
+              let e; try { e = JSON.parse(l.slice(5)); } catch (x) { continue; }
+              if (e.ini) cotaTxt(e.restante, e.limite);
+              else if (e.t) { comecou(); acc += e.t; if (!raf) raf = requestAnimationFrame(desenha); }
+              else if (e.acao) cards.push(e.acao);
+              else if (e.fim) { fim = true; cotaTxt(e.restante, e.limite); }
+              else if (e.erro) erro = e;
+            }
+          }
+          if (!fim && !erro) erro = { erro: 'A conexão caiu no meio da resposta.', parcial: !!acc };
+        }
+      } catch (e) {
+        if (!fim && !erro) erro = { erro: ctrl.signal.aborted && parou ? 'Você interrompeu a resposta.' : ctrl.signal.aborted ? 'A IA demorou demais para responder.' : 'Sem conexão. Tente de novo.', parcial: !!acc };
+      } finally { clearTimeout(dog); clearInterval(rod); if (raf) cancelAnimationFrame(raf); }
+      fim = true;
+      if (exp) { bol.remove(); setBusy(false); return call('admin_ia_status').catch(() => {}); } // sessão expirada: o painel volta para o login
+      if (!acc && !erro) { if (cards.length) { comecou(); acc = 'Preparei esta sugestão para você:'; } else erro = { erro: 'A IA não trouxe resposta. Tente reformular a pergunta.' }; }
+      if (avatar) avatar.classList.remove('on');
+      if (txtEl) { txtEl.replaceChildren(...texto(acc)); }
+      if (erro && !acc) bol.remove();
+      if (acc && !erro) { hist.push({ role: 'user', text: q }, { role: 'model', text: acc }); hist = hist.slice(-6); cards.forEach(c => log.append(cartao(c))); }
+      if (erro) {
+        if (erro.restante != null) cotaTxt(erro.restante, erro.limite);
+        const b = h('button', { class: 'btn sec sm', type: 'button' }, '↻ Tentar de novo'); b.addEventListener('click', () => perguntar(ultima, true));
+        msg('erro', [erro.parcial || acc ? 'A resposta ficou incompleta. ' : '', erro.erro, erro.detalhe ? h('small', { class: 'mut', style: 'display:block;margin-top:6px;word-break:break-word' }, 'Detalhe técnico: ' + erro.detalhe) : null, erro.semTentar ? null : h('div', { class: 'row', style: 'margin-top:8px' }, b)]);
+      }
+      setBusy(false);
+      call('admin_ia_status').then(st => cotaTxt(st.restante, st.limite)).catch(() => {}); ta.focus();
+    }
+    send.addEventListener('click', () => { if (busy) { parou = true; if (ctrl) ctrl.abort(); return; } perguntar(ta.value); });
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) perguntar(ta.value); } });
     const sug = h('div', { class: 'ia-sug' }, SUG.map(t => h('button', { type: 'button', class: 'btn sec sm', onclick: () => perguntar(t) }, t)));
     box.replaceChildren(h('div', { class: 'sec' }, h('h2', {}, 'Assistente IA'),
-      h('p', { class: 'mut' }, 'Pergunte sobre suas vendas e peça ideias de combinações e promoções. A IA lê apenas números do seu restaurante (vendas, horários, pratos), sem nomes, telefones ou endereços de clientes. As respostas são sugestões: confira com sua margem de lucro antes de aplicar.'),
-      h('div', { class: 'row' }, per, cota), log, sug, h('div', { class: 'ia-in' }, ta, send)));
-    call('admin_ia_status').then(s => { cotaTxt(s.restante, s.limite); if (s.limite === 0) { send.disabled = true; log.append(h('div', { class: 'ia-m erro' }, 'O assistente de IA não está ativo neste restaurante. Fale com o suporte.')); } }).catch(() => {});
+      h('p', { class: 'mut' }, 'Pergunte sobre suas vendas e peça ideias de combinações e promoções; a IA pode propor um combo ou uma promoção temporária e você aplica com um clique (e desfaz quando quiser). A IA lê apenas números do seu restaurante (vendas, horários, pratos), sem nomes, telefones ou endereços de clientes. Confira sempre com a sua margem de lucro.'),
+      h('div', { class: 'row' }, per, cota), log, sug, h('div', { class: 'ia-in' }, ta, send), histBox));
+    histBox.hidden = true; atualizaHist();
+    call('admin_ia_status').then(st => { cotaTxt(st.restante, st.limite); if (st.limite === 0) { send.disabled = true; log.append(h('div', { class: 'ia-m erro' }, 'O assistente de IA não está ativo neste restaurante. Fale com o suporte.')); } }).catch(() => {});
   }
 
   /* ----- painel: editor de cardápio (editor.html existente, só administradores) ----- */
