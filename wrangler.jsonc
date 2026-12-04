@@ -3,13 +3,23 @@
   // Worker só com arquivos estáticos (sem código de servidor). O nome precisa ser igual ao do Worker já criado no Cloudflare.
   "name": "menuazul",
   "main": "./worker/index.js", // só atende pedidos sem arquivo que NÃO são navegação: devolve 404 (ver o arquivo)
-    "compatibility_date": "2026-10-01",
-  "previews": {},
+  "compatibility_date": "2026-10-01",
+  // O wrangler gera a pasta dist/ sozinho antes de deploy/preview/dev, então não depende do "Build command" do painel da Cloudflare.
+  "build": { "command": "npm run build:web" },
   "assets": {
     // Pasta GERADA por `npm run build:web` (a pasta web/ é só o código-fonte, com marcadores não preenchidos).
     "directory": "./dist",
     // Rotas como /admin, /restaurante e /restaurante/codigo não são arquivos: navegações caem no index.html.
     // Pedidos que NÃO são navegação (script, imagem, json) vão para worker/index.js, que responde 404.
     "not_found_handling": "single-page-application"
-  }
+  },
+  // Valores PÚBLICOS usados pelo Worker (/api/ia) para falar com o Supabase; a CHAVE DO GEMINI não vai aqui: é um segredo (veja DEPLOY.md).
+  "vars": {
+    "SUPABASE_URL": "https://mybdjmalvsqnczjabsse.supabase.co",
+    "SUPABASE_KEY": "sb_publishable_bkhWiIV6NQl6wIGoHk99uQ_-S5FQFdr",
+    // modelos do Gemini, em ordem (o próximo é tentado se o anterior estiver sem cota); confira os disponíveis no plano gratuito em https://aistudio.google.com
+    "GEMINI_MODEL": "gemini-3.8-flash,gemini-3.8-flash-lite,gemini-3.1-flash-lite"
+  },
+  // exigido pelo build de branches do Cloudflare (`wrangler preview`); pode ficar vazio
+  "previews": {}
 }

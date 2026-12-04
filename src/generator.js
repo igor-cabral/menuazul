@@ -114,6 +114,15 @@ const MenuGen = (function () {
              from: hm.test(w.from) ? w.from : '11:00', to: hm.test(w.to) ? w.to : '15:00' };
   }
   const winOf = cat => cat && cat.schedule && cat.schedule.on ? { dias: cat.schedule.days, de: cat.schedule.from, ate: cat.schedule.to } : null;
+  /* promoção temporária do item: { pct (1..90, desconto no preço base/opções, não nos adicionais), ate (ISO, vence sozinha), w? (janela diária {dias,de,ate}) } */
+  function normPromo(p) {
+    if (!p || typeof p !== 'object') return null;
+    const pct = Math.round(Number(p.pct)), t = Date.parse(p.ate);
+    if (!(pct >= 1 && pct <= 90) || isNaN(t)) return null;
+    const hm = /^([01]\d|2[0-3]):[0-5]\d$/, w = p.w && typeof p.w === 'object' && hm.test(p.w.de) && hm.test(p.w.ate)
+      ? { dias: [...new Set((p.w.dias || []).map(Number).filter(n => Number.isInteger(n) && n >= 0 && n <= 6))].sort(), de: p.w.de, ate: p.w.ate } : null;
+    return { pct, ate: String(p.ate), w };
+  }
   const REVIEW_HOSTS = /(^|\.)(google\.com(\.br)?|g\.page|goo\.gl|g\.co|share\.google)$/i;
   // só aceita link https de domínios do Google (avaliação / Maps)
   function safeReview(u) { try { const x = new URL(String(u || '').trim()); return x.protocol === 'https:' && REVIEW_HOSTS.test(x.hostname) ? x.href : ''; } catch (e) { return ''; } }
@@ -151,7 +160,7 @@ const MenuGen = (function () {
       contact: { whatsapp: '', instagram: '', phone: '', address: '', mapsUrl: '', hours: '', tz: 'America/Sao_Paulo', schedule: defaultSchedule() },
       options: {
         showSearch: true, showOpenStatus: true,
-        cartEnabled: true, typeDelivery: true, typePickup: true, typeDinein: false,
+        cartEnabled: true, entregaSistema: false, typeDelivery: true, typePickup: true, typeDinein: false,
         deliveryFee: '', minOrder: '', payments: 'Pix, Cartão, Dinheiro',
         orderButton: true, itemOrderButton: false, platformBrand: true, showPopular: true, offHours: 'show', googleReview: '',
         orderMessage: 'Olá! Gostaria de fazer um pedido:',
@@ -175,10 +184,12 @@ const MenuGen = (function () {
       id: c.id || uid(), name: c.name || '', description: c.description || '', schedule: normWin(c.schedule),
       items: (c.items || []).map(i => ({
         id: i.id || uid(), name: i.name || '', description: i.description || '', price: i.price == null ? '' : i.price,
-        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
+        image: i.image || null, model: i.model || null, modelIos: i.modelIos || null, pairs: Array.isArray(i.pairs) ? i.pairs.filter(x => typeof x === 'string' && x).slice(0, 3) : [], featured: !!i.featured, soldOut: !!i.soldOut, hidden: !!i.hidden,
         variants: (i.variants || []).map(v => ({ label: v.label || '', price: v.price == null ? '' : v.price })),
         addons: (i.addons || []).map(a => ({ label: a.label || '', price: a.price == null ? '' : a.price })),
-        tags: (i.tags || []).filter(t => TAGS[t])
+        tags: (i.tags || []).filter(t => TAGS[t]),
+        promo: normPromo(i.promo),
+        combo: Array.isArray(i.combo) ? i.combo.filter(x => typeof x === 'string' && x).slice(0, 6) : []
       }))
     }));
     return o;
@@ -301,6 +312,8 @@ a.chip:hover{border-color:var(--primary)}
 .variants{list-style:none;padding:0;margin-top:10px;width:100%;display:grid;gap:5px}
 .variants li{display:flex;justify-content:space-between;gap:12px;font-size:.9rem;border-bottom:1px dashed var(--line);padding-bottom:4px}
 .variants b{color:var(--primary);white-space:nowrap}
+.price s,.variants s{color:var(--muted);font-weight:400;font-size:.85em;margin-right:6px}
+.promo-tag{margin-top:6px;font-size:.74rem;font-weight:800;color:#b45309;background:#fef3c7;border-radius:999px;padding:3px 10px;width:max-content;max-width:100%}
 .sold{margin-top:auto;padding-top:10px;font-size:.72rem;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
 .item.soldout .item-body>*:not(.sold){opacity:.55}
 .item.soldout .thumb{opacity:.45;filter:grayscale(1)}
@@ -311,10 +324,19 @@ a.chip:hover{border-color:var(--primary)}
 .thumb{width:98px;height:98px;object-fit:cover;border-radius:calc(var(--radius) - 4px);flex:none;background:var(--line)}
 .thumb3d{position:relative;flex:none;padding:0;border:0;background:none;cursor:pointer;display:block;border-radius:calc(var(--radius) - 4px);line-height:0}
 .layout-grid .thumb3d{width:100%}
-.b3d{position:absolute;left:6px;top:6px;background:var(--primary);color:#fff;font:700 .68rem/1 var(--fb,inherit);letter-spacing:.04em;padding:4px 7px;border-radius:99px;box-shadow:0 1px 4px rgba(0,0,0,.3)}
+.thumb3d{overflow:hidden;background:radial-gradient(circle at 50% 38%,color-mix(in srgb,var(--bg),#fff 45%),var(--line))}
+.b3d{position:absolute;left:6px;bottom:6px;z-index:2;display:inline-flex;align-items:center;gap:4px;background:var(--primary);color:var(--on-primary,#fff);font:700 .74rem/1 var(--fb,inherit);letter-spacing:.04em;padding:6px 10px;border-radius:99px;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.thumb3d model-viewer{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;opacity:0;transition:opacity .5s;--poster-color:transparent;background:transparent}
+.thumb3d.live model-viewer{opacity:1}
+.thumb3d.live .thumb{opacity:0}
+.thumb3d .thumb{transition:opacity .5s}
+.hint3d{display:flex;align-items:center;gap:8px;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:color-mix(in srgb,var(--primary) 10%,var(--bg));border:1px solid color-mix(in srgb,var(--primary) 30%,var(--line));font-size:.88rem;line-height:1.3}
+.hint3d svg{flex:none;width:20px;height:20px;color:var(--primary)}
 .pill3d{margin-top:8px;border:1px solid var(--primary);color:var(--primary);background:none;border-radius:99px;padding:6px 12px;font:600 .82rem/1 inherit;cursor:pointer}
 .v3d{width:100%;height:min(62vh,420px);background:var(--line);border-radius:14px;--poster-color:transparent}
-.v3d-ar{width:100%;margin-top:12px;border:0;border-radius:99px;padding:13px;background:var(--primary);color:#fff;font:700 1rem/1 inherit;cursor:pointer}
+.v3d-add,.v3d-ar{display:block;width:100%;margin-top:12px;border-radius:99px;padding:13px;font:700 1rem/1 inherit;cursor:pointer}
+.v3d-add{border:2px solid var(--primary);background:var(--primary);color:var(--on-primary,#fff)}
+.v3d-ar{border:2px solid var(--primary);background:none;color:var(--primary)}
 .v3d-ar[hidden]{display:none}
 .v3d-hint{margin-top:8px;font-size:.8rem;opacity:.7;text-align:center}
 .v3d-msg{padding:40px 12px;text-align:center;opacity:.75}
@@ -340,6 +362,10 @@ footer{text-align:center;color:var(--muted);font-size:.82rem;padding:38px 16px 1
 .sug-r{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px}
 .sug-i{flex:0 0 auto;min-width:140px;border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--surface);display:flex;flex-direction:column;gap:6px}
 .sug-i b{font-size:.9rem}.sug-i span{color:var(--muted);font-size:.84rem}
+.pos{position:fixed;left:12px;right:12px;bottom:84px;z-index:40;max-width:560px;margin:0 auto;background:var(--surface);color:var(--text,inherit);border:1px solid var(--line);border-radius:16px;box-shadow:0 12px 34px rgba(0,0,0,.28);padding:12px 14px;animation:up .28s ease}
+.pos-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px}.pos-h b{font-size:.95rem}
+.pos-h button{border:0;background:none;font-size:1.1rem;cursor:pointer;color:var(--muted);padding:2px 6px}
+.pos .sug-r{padding-bottom:0}
 .sug-i button{border:0;border-radius:99px;padding:7px 12px;font-weight:700;cursor:pointer;background:var(--primary);color:var(--on-primary)}
 .achips{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .achips button{border:1px dashed var(--primary);background:transparent;color:var(--text);border-radius:99px;padding:4px 10px;font-size:.78rem;cursor:pointer}
@@ -445,7 +471,10 @@ footer a{text-decoration:underline;text-underline-offset:3px}
     const cardStyle = pick(t.cardStyle, CARDS, 'border');
     const catStyle = pick(t.catStyle, CATS, 'plain');
     const mesa = opts.mesa && opts.mesa.url && opts.mesa.codigo ? opts.mesa : null; // modo mesa (só no site da plataforma)
-    const cartOn = !!(o.cartEnabled && (wa || mesa));
+    // delivery/retirada direto no sistema (KDS e caixa): só no site da plataforma e se o restaurante ligou a opção no editor
+    const dlv = !mesa && o.entregaSistema && opts.entrega && opts.entrega.url && opts.entrega.slug ? opts.entrega : null;
+    const cartOn = !!(o.cartEnabled && (wa || mesa || dlv));
+    const rast = opts.rastreio && opts.rastreio.url && opts.rastreio.slug ? opts.rastreio : (mesa ? { url: mesa.url, key: mesa.key, slug: mesa.slug } : null); // contagem de uso do 3D/AR (só no site publicado; a prévia do editor não conta)
 
     const name = d.name || 'Cardápio';
     const title = name + (d.slogan ? ' — ' + d.slogan : ' — Cardápio');
@@ -467,10 +496,12 @@ footer a{text-decoration:underline;text-underline-offset:3px}
     const m3d = {}; // pratos com modelo 3D: id -> { m: glb, i: usdz, p: foto, n: nome }
     const menuData = {
       m3d,
+      t3: rast ? { url: String(rast.url).replace(/\/+$/, ''), key: rast.key, slug: rast.slug } : null,
       tz: c.tz, off: o.offHours === 'hide' ? 'hide' : 'show',
       sched: (hasSched && o.showOpenStatus) ? c.schedule.map(s => ({ o: s.open ? 1 : 0, f: s.from, t: s.to })) : [],
       items: {},
       cart: null,
+      dlv: dlv ? { url: String(dlv.url).replace(/\/+$/, ''), key: dlv.key, slug: dlv.slug } : null,
       pop: pop && cartOn ? { qtd: pop.qtd, juntos: pop.juntos || {}, ad: pop.adicionais || {} } : null,
       sys: mesa ? { url: String(mesa.url).replace(/\/+$/, ''), key: mesa.key, slug: mesa.slug, codigo: mesa.codigo, nome: d.name || '', logo: logoSrc || '', review: reviewUrl } : null
     };
@@ -513,13 +544,19 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         .sort((a, b) => pop.qtd[b.id] - pop.qtd[a.id]).slice(0, 2).forEach(i => hot.add(i.id)));
     }
 
+    // "combina com": ids de pratos (só os que existem e têm botão de pedido) e a categoria de cada um
+    const catOf = {}, exists = {};
+    cats.forEach((cat, k) => cat.items.forEach(i => { catOf[i.id] = k; exists[i.id] = !i.soldOut && !i.hidden; }));
     const itemHtml = (it, win) => {
       const vars = it.variants.filter(v => String(v.label).trim() || String(v.price).trim());
       const adds = it.addons.filter(a => String(a.label).trim());
       let priceHtml = '';
+      const pr = it.promo && Date.parse(it.promo.ate) > Date.now() ? { p: it.promo.pct, ate: Date.parse(it.promo.ate), w: it.promo.w || undefined } : null; // vence sozinha (o servidor confere de novo)
+      const dp = n => pr && !isNaN(n) ? ' data-p="' + n + '"' : '';
       if (it.soldOut) priceHtml = '<div class="sold">Esgotado</div>';
-      else if (vars.length) priceHtml = '<ul class="variants">' + vars.map(v => '<li><span>' + esc(v.label) + '</span><b>' + esc(fmtPrice(v.price)) + '</b></li>').join('') + '</ul>';
-      else if (String(it.price).trim()) priceHtml = '<div class="price">' + esc(fmtPrice(it.price)) + '</div>';
+      else if (vars.length) priceHtml = '<ul class="variants">' + vars.map(v => '<li><span>' + esc(v.label) + '</span><b' + dp(parsePrice(v.price)) + '>' + esc(fmtPrice(v.price)) + '</b></li>').join('') + '</ul>';
+      else if (String(it.price).trim()) priceHtml = '<div class="price"' + dp(parsePrice(it.price)) + '>' + esc(fmtPrice(it.price)) + '</div>';
+      if (pr && !it.soldOut && priceHtml) priceHtml += '<div class="promo-tag" hidden></div>';
 
       /* carrinho */
       let btn = '';
@@ -529,7 +566,8 @@ footer a{text-decoration:underline;text-underline-offset:3px}
         if (vars.length ? cv.length > 0 : !isNaN(bp)) {
           menuData.items[it.id] = {
             n: it.name, p: vars.length ? null : bp, v: cv, w: win || undefined,
-            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) }))
+            a: adds.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })),
+            g: catOf[it.id], s: (it.pairs || []).filter(x => x !== it.id && exists[x]), pr: pr || undefined
           };
           btn = '<button type="button" class="add" data-add="' + esc(it.id) + '">+ Adicionar</button>';
         }
@@ -547,10 +585,10 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       const has3d = !!it.model;
       if (has3d) m3d[it.id] = { m: img(it.model, 'modelos/' + slugify(it.name)), i: it.modelIos ? img(it.modelIos, 'modelos/' + slugify(it.name)) : '', p: it.image ? img(it.image, 'produtos/' + slugify(it.name)) : '', n: it.name };
       const im = has3d && imTag
-        ? '<button type="button" class="thumb3d" data-3d="' + esc(it.id) + '" aria-label="Ver ' + esc(it.name) + ' em 3D">' + imTag + '<span class="b3d">3D</span></button>' : imTag;
+        ? '<button type="button" class="thumb3d" data-3d="' + esc(it.id) + '" aria-label="Ver ' + esc(it.name) + ' em 3D">' + imTag + '<span class="b3d"><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21 7.5v9l-9 5-9-5v-9z"/><path d="M3 7.5l9 5 9-5M12 12.5v9"/></svg>3D</span></button>' : imTag;
       const pill3d = has3d && !imTag ? '<button type="button" class="pill3d" data-3d="' + esc(it.id) + '">Ver em 3D</button>' : '';
       const search = norm(it.name + ' ' + it.description + ' ' + it.tags.map(k => TAGS[k][1]).join(' '));
-      return '<article class="item' + (it.featured ? ' featured' : '') + (it.soldOut ? ' soldout' : '') + '" data-s="' + esc(search) + '">' +
+      return '<article class="item' + (it.featured ? ' featured' : '') + (it.soldOut ? ' soldout' : '') + '" data-s="' + esc(search) + '"' + (pr ? ' data-pr="' + esc(JSON.stringify(pr)) + '"' : '') + '>' +
         '<div class="item-body"><h3>' + esc(it.name) + (it.featured ? '<span class="badge">Destaque</span>' : '') + (hot.has(it.id) ? '<span class="badge hot">🔥 Mais pedido</span>' : '') + '</h3>' +
         tagsHtml + (it.description ? '<p class="desc">' + escBr(it.description) + '</p>' : '') + addsHtml + priceHtml + pill3d + btn + '</div>' + im + '</article>';
     };
@@ -607,13 +645,14 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       '<body class="layout-' + layout + ' hd-' + header + ' cs-' + cardStyle + ' ct-' + catStyle + '">' +
       headerHtml + '\n' + tabsHtml +
       '<main class="wrap">' +
+      (Object.keys(m3d).length ? '<p class="hint3d"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.5 21 7.5v9l-9 5-9-5v-9z"/><path d="M3 7.5l9 5 9-5M12 12.5v9"/></svg><span>Veja os pratos em <b>3D</b> e na sua mesa: toque nos pratos com o selo 3D.</span></p>' : '') +
       (o.showSearch && cats.length ? '<div class="search"><input id="q" type="search" placeholder="Buscar no cardápio…" aria-label="Buscar no cardápio" autocomplete="off"></div>' : '') +
       (cats.length ? sections + '<p class="none" id="none" hidden>Nenhum item encontrado.</p>' : '<p class="empty">Cardápio em breve.</p>') +
       '</main>\n' +
       '<footer>' + (o.footerText ? '<p>' + escBr(o.footerText) + '</p>' : '') + reviewHtml + credit + platformBand + '</footer>' +
       ((!cartOn && o.orderButton && wa) ? '<a class="fab" href="' + orderLink(o.orderMessage) + '" target="_blank" rel="noopener">' + ICON.wa + 'Fazer pedido</a>' : '') +
       '<script type="application/json" id="menu-data">' + dataJson + '<\/script>' +
-      '<script>' + (mesa ? 'var makeApi=' + makeApi.toString() + ';' : '') + '(' + siteRuntime.toString() + ')();<\/script></body></html>';
+      '<script>' + (mesa || rast || dlv ? 'var makeApi=' + makeApi.toString() + ';' : '') + '(' + siteRuntime.toString() + ')();<\/script></body></html>';
   }
 
 
@@ -630,7 +669,8 @@ footer a{text-decoration:underline;text-underline-offset:3px}
       out.push({
         id: it.id, nome: it.name, preco: it.variants.length ? 0 : bp, variantes: vs,
         adicionais: it.addons.map(a => ({ l: String(a.label).trim(), p: nz(parsePrice(a.price)) })).filter(a => a.l),
-        esgotado: !!it.soldOut, janela
+        esgotado: !!it.soldOut, janela,
+        promo: it.promo ? { pct: it.promo.pct, ate: it.promo.ate, janela: it.promo.w } : null
       });
     }));
     return out;

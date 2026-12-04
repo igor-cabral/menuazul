@@ -109,8 +109,24 @@ console.log('5b) editor no painel: admin lê e publica só o próprio cardápio'
   await good('admin_publicar', { p_token: tokA, p_modelo: { name: 'Pizza Boa', theme: { primary: '#d00' } }, p_itens: itA }); // volta ao estado do teste
   const foto = async n => (await be.query('select _foto_ok($1) as ok', [n])).rows[0].ok;
   ok(await foto('pizza-boa/0123456789ab.webp'), 'caminho de foto válido');
-  ok(await foto('pizza-boa/0123456789ab.glb') && await foto('pizza-boa/0123456789ab.usdz'), 'caminho de modelo 3D (glb/usdz) válido');
-  ok(!(await foto('pizza-boa/0123456789ab.obj')) && !(await foto('inexistente/0123456789ab.glb')), 'modelo 3D: extensão e slug inválidos recusados');
+  ok(!(await foto('pizza-boa/0123456789ab.glb')), 'bucket de fotos NÃO aceita modelo 3D');
+  const modelo = async n => (await be.query('select _modelo_ok($1) as ok', [n])).rows[0].ok;
+  ok(await modelo('pizza-boa/0123456789ab.glb') && await modelo('pizza-boa/0123456789ab.usdz'), 'caminho de modelo 3D (glb/usdz) válido');
+  ok(!(await modelo('pizza-boa/0123456789ab.webp')) && !(await modelo('pizza-boa/0123456789ab.obj')) && !(await modelo('inexistente/0123456789ab.glb')) && !(await modelo('pizza-boa/a/0123456789ab.glb')), 'modelo 3D: imagem, extensão, slug e subpasta inválidos recusados');
+  // contador de uso do 3D/AR (anon, sem login): só conta item que existe no cardápio do restaurante ativo
+  const itId = itA[0].id;
+  await good('publico_3d_evento', { p_slug: 'pizza-boa', p_item: itId, p_tipo: 'abrir' });
+  await good('publico_3d_evento', { p_slug: 'pizza-boa', p_item: itId, p_tipo: 'abrir' });
+  await good('publico_3d_evento', { p_slug: 'pizza-boa', p_item: itId, p_tipo: 'ar' });
+  await good('publico_3d_evento', { p_slug: 'pizza-boa', p_item: 'nao-existe', p_tipo: 'abrir' });
+  await good('publico_3d_evento', { p_slug: 'burger', p_item: itId, p_tipo: 'abrir' });
+  await good('publico_3d_evento', { p_slug: 'pizza-boa', p_item: itId, p_tipo: 'qualquer' });
+  const u3 = (await be.query('select item_id, aberturas, ar from uso_3d where restaurante_id = $1', [A])).rows;
+  ok(u3.length === 1 && u3[0].aberturas === 2 && u3[0].ar === 1, '3D: 2 aberturas e 1 AR contados; item inexistente e tipo inválido ignorados');
+  const u3b = (await be.query('select item_id, aberturas, ar from uso_3d where restaurante_id = $1', [B])).rows;
+  ok(u3b.length === 1 && u3b[0].aberturas === 1 && u3b[0].ar === 0, '3D: cada restaurante conta só os seus eventos (mesmo id de item em ambos)');
+  ok(/permission denied/.test(await be.db.exec('set role anon').then(() => be.db.query('select * from uso_3d')).then(() => 'permitido', e => e.message)), '3D: anon não lê a tabela de contagem');
+  await be.db.exec('reset role');
   ok(!(await foto('inexistente/0123456789ab.webp')) && !(await foto('pizza-boa/foto.webp')) && !(await foto('pizza-boa/0123456789ab.svg')) && !(await foto('pizza-boa/a/0123456789ab.png')), 'caminhos inválidos recusados (slug, nome, svg, subpasta)');
 }
 
@@ -179,6 +195,19 @@ console.log('6c) garçom');
   for (const [nome, t] of [['caixa', cxA], ['cozinha', kdA]]) ok(/sessao_invalida/.test(await bad('garcom_mesas', { p_token: t })), nome + ' não usa a tela do garçom');
   ok(/sessao_invalida/.test(await bad('caixa_mesas', { p_token: gar })) && /sessao_invalida/.test(await bad('kds_listar', { p_token: gar })), 'garçom não acessa caixa nem cozinha');
   ok(/sessao_invalida/.test(await bad('admin_relatorio', { p_token: gar, p_de: null, p_ate: null })) && /sessao_invalida/.test(await bad('admin_mesas', { p_token: gar })), 'garçom não é admin');
+  // assistente de IA: só administrador; limite semanal atômico; devolução quando o Gemini falha; dados agregados e sem dados pessoais
+  ok(/sessao_invalida/.test(await bad('admin_ia_contexto', { p_token: gar, p_dias: 30 })) && /sessao_invalida/.test(await bad('admin_ia_contexto', { p_token: cxTok, p_dias: 30 })), 'IA: garçom e caixa não usam o assistente');
+  const ia1 = await good('admin_ia_contexto', { p_token: tokA, p_dias: 30 });
+  ok(ia1.limite === 15 && ia1.restante === 14 && ia1.dados.periodo.dias === 30 && Array.isArray(ia1.dados.itens_vendidos) && Array.isArray(ia1.dados.cardapio), 'IA: devolve dados agregados e consome 1 pergunta');
+  ok(!/telefone|contato|endereco|"nome":"Ana/.test(JSON.stringify(ia1.dados)) , 'IA: os dados não trazem informações pessoais de clientes');
+  ok((await good('admin_ia_devolver', { p_token: tokA })).restante === 15 && (await good('admin_ia_status', { p_token: tokA })).restante === 15, 'IA: erro do Gemini devolve a pergunta');
+  ok((await good('admin_ia_contexto', { p_token: tokA, p_dias: 1 })).dados.periodo.dias === 7 && (await good('admin_ia_contexto', { p_token: tokA, p_dias: 999 })).dados.periodo.dias === 90, 'IA: período limitado entre 7 e 90 dias');
+  await be.db.exec("reset role; update restaurantes set ia_limite_semana = 2 where slug = 'pizza-boa'; delete from ia_uso;");
+  await good('admin_ia_contexto', { p_token: tokA, p_dias: 30 }); await good('admin_ia_contexto', { p_token: tokA, p_dias: 30 });
+  ok(/perguntas desta semana/.test(await bad('admin_ia_contexto', { p_token: tokA, p_dias: 30 })), 'IA: acima do limite semanal é recusado');
+  await be.db.exec("reset role; update restaurantes set ia_limite_semana = 0 where slug = 'pizza-boa'");
+  ok(/não está ativo/.test(await bad('admin_ia_contexto', { p_token: tokA, p_dias: 30 })), 'IA: limite 0 desliga o assistente');
+  await be.db.exec("reset role; update restaurantes set ia_limite_semana = 15 where slug = 'pizza-boa'; delete from ia_uso;");
   const ms = await good('garcom_mesas', { p_token: gar });
   ok(ms.mesas.length === 2 && ms.mesas.every(m => m.id !== mesasB[0].id), 'garçom vê só as mesas do seu restaurante');
   const its = await good('garcom_itens', { p_token: gar });
@@ -305,7 +334,7 @@ console.log('6e) cobrança: mensalidade, pagamentos, comissões, aviso e bloquei
   ok(Array.isArray((await good('garcom_mesas', { p_token: gar })).mesas) && (await good('admin_relatorio', { p_token: tokA, p_de: null, p_ate: null })).dias === 1, 'no aviso os recursos continuam funcionando');
   await salvar(await dia(-20)); c = await sit();
   ok(c.situacao === 'limitado', 'a partir de 15 dias: recursos premium desativados');
-  for (const [nome, fn, args, t] of [['garçom', 'garcom_mesas', {}, gar], ['relatórios', 'admin_relatorio', { p_de: null, p_ate: null }, tokA], ['setores', 'admin_setores', {}, tokA]])
+  for (const [nome, fn, args, t] of [['garçom', 'garcom_mesas', {}, gar], ['relatórios', 'admin_relatorio', { p_de: null, p_ate: null }, tokA], ['assistente de IA', 'admin_ia_contexto', { p_dias: 30 }, tokA], ['setores', 'admin_setores', {}, tokA]])
     ok(/mensalidade em atraso/.test(await bad(fn, { p_token: t, ...args })), nome + ' bloqueado com mensalidade em atraso');
   ok(Object.keys(await good('publico_populares', { p_slug: 'pizza-boa' })).length === 0, 'sugestões automáticas desligadas');
   ok((await good('kds_listar', { p_token: kdA })).limitado === true, 'KDS sabe que a impressão automática está indisponível');

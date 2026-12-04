@@ -83,22 +83,41 @@
 
   /* ---------- página inicial da plataforma ---------- */
   function home() {
-    useCss(null); document.title = BRAND.name + ' — cardápio digital e pedidos por mesa';
+    useCss(null); document.title = BRAND.name + ' — cardápio digital, delivery, cozinha e caixa em um só lugar';
+    // a página inicial pode ser encontrada no Google (as demais rotas seguem com noindex)
+    const meta = (n, c) => { let m = document.head.querySelector('meta[name="' + n + '"]'); if (!m) { m = h('meta', { name: n }); document.head.append(m); } m.setAttribute('content', c); };
+    meta('robots', 'index,follow');
+    meta('description', 'Cardápio digital por QR Code, pedidos por mesa, delivery e retirada, tela da cozinha (KDS), caixa, garçom com alertas e pratos em 3D/AR. Sem instalar nada.');
     const inp = h('input', { id: 'go-slug', placeholder: 'seu-restaurante', autocapitalize: 'none', autocomplete: 'off', spellcheck: false, 'aria-label': 'Endereço do seu restaurante' });
     const feat = (ico, t, d) => h('div', { class: 'fcard' }, h('div', { class: 'fico' }, ico), h('h3', {}, t), h('p', {}, d));
+    const step = (n, t, d) => h('div', { class: 'step' }, h('b', {}, n), h('div', {}, h('h3', {}, t), h('p', {}, d)));
+    const wa = String(BRAND.whatsapp || '').replace(/\D/g, '');
+    const cta = wa
+      ? h('a', { class: 'btn big', href: 'https://wa.me/' + wa + '?text=' + encodeURIComponent('Olá! Quero conhecer o ' + BRAND.name + ' para o meu restaurante.'), target: '_blank', rel: 'noopener' }, 'Quero para o meu restaurante')
+      : h('a', { class: 'btn big', href: 'https://igorcabral.dev.br', target: '_blank', rel: 'noopener' }, 'Quero para o meu restaurante');
     root.replaceChildren(
       h('div', { class: 'center hero' }, h('div', { class: 'stack wide' },
         h('img', { class: 'herologo', src: BRAND.logoLight, alt: BRAND.name }),
-        h('h1', {}, 'Cardápio digital, pedidos por mesa e caixa em um só lugar'),
-        h('p', {}, 'O cliente pede pelo celular, a cozinha recebe e o caixa fecha a conta. Simples assim.'),
+        h('span', { class: 'novo' }, '🆕 Novo: delivery e retirada direto na cozinha'),
+        h('h1', {}, 'Cardápio digital, delivery, cozinha e caixa em um só lugar'),
+        h('p', {}, 'O cliente pede pelo celular (na mesa, para entrega ou retirada), a cozinha recebe e imprime, o garçom é avisado e o caixa fecha a conta.'),
         h('form', { class: 'gofrm', onsubmit: e => { e.preventDefault(); const s = slugify(inp.value); if (s) location.href = '/' + s; } },
           h('span', { class: 'pre' }, location.host + '/'), inp, h('button', { class: 'btn', type: 'submit' }, 'Entrar')),
-        h('small', {}, 'Digite o endereço do seu restaurante para acessar o painel da equipe.')), creditEl()),
+        h('small', {}, 'Já é cliente? Digite o endereço do seu restaurante para acessar o painel da equipe.')), creditEl()),
       h('section', { class: 'feat' },
-        feat('📱', 'Cardápio por QR Code', 'Cada mesa tem o seu QR. O cliente abre o cardápio no celular e faz o pedido, sem baixar nada.'),
-        feat('👨‍🍳', 'Pedido direto na cozinha', 'Os pedidos aparecem na tela da cozinha, organizados por mesa.'),
-        feat('💳', 'Caixa e contas por mesa', 'Abra e feche comandas, registre pagamentos e acompanhe o resumo do dia.'),
-        feat('✏️', 'Editor de cardápio', 'Edite itens, preços e fotos e publique para os clientes com um clique.')),
+        feat('📱', 'Cardápio por QR Code', 'Cada mesa tem o seu QR. O cliente abre no celular e pede, sem baixar nada.'),
+        feat('🛵', 'Delivery e retirada', 'O pedido de entrega ou retirada cai direto na cozinha e no caixa, e o cliente acompanha o andamento.'),
+        feat('👨‍🍳', 'Cozinha e bar (KDS)', 'Pedidos por setor, com tempo de preparo, alerta sonoro e impressão do cupom em bobina de 58 ou 80 mm.'),
+        feat('🛎', 'Garçom avisado na hora', 'Chamado da mesa e pedido pronto viram alarme no celular do garçom, que insiste até ele confirmar.'),
+        feat('💳', 'Caixa e contas', 'Divida a conta, registre pagamentos, imprima a conta e acompanhe o resumo do dia.'),
+        feat('🧊', 'Pratos em 3D e realidade aumentada', 'O cliente gira o prato e vê na própria mesa. Você acompanha quais pratos foram mais vistos.')),
+      h('section', { class: 'how' },
+        h('h2', {}, 'Como começar'),
+        h('div', { class: 'steps' },
+          step('1', 'Monte o cardápio', 'Edite itens, preços e fotos no editor e publique com um clique.'),
+          step('2', 'Imprima os QR Codes', 'Um por mesa. Para delivery basta divulgar o link do seu cardápio.'),
+          step('3', 'Receba os pedidos', 'Cozinha, garçom e caixa trabalham no navegador, no celular, tablet ou computador.')),
+        cta),
       footEl());
   }
 
@@ -120,7 +139,7 @@
     if (codigo) { model.options = Object.assign({}, model.options, { cartEnabled: true }); }
     const resto = 2000 - (Date.now() - t0); if (resto > 0) await new Promise(ok => setTimeout(ok, resto));
     const populares = await popP;
-    const html = MenuGen.buildSite(model, codigo ? { populares, mesa: { url: CFG.supabaseUrl, key: CFG.supabaseKey, slug: r.slug, codigo } } : { populares });
+    const html = MenuGen.buildSite(model, codigo ? { populares, rastreio: { url: CFG.supabaseUrl, key: CFG.supabaseKey, slug: r.slug }, mesa: { url: CFG.supabaseUrl, key: CFG.supabaseKey, slug: r.slug, codigo } } : { populares, rastreio: { url: CFG.supabaseUrl, key: CFG.supabaseKey, slug: r.slug }, entrega: { url: CFG.supabaseUrl, key: CFG.supabaseKey, slug: r.slug } });
     document.open(); document.write(html); document.close();
   }
 
@@ -168,8 +187,8 @@
     const kcfg = { api: rpc, token: sess.token, nome: info.nome, expired: expirou, logout: () => sair() };
     const admin = sess.papel === 'admin';
     let cobr = null; // situação da mensalidade (aviso/limite por atraso), só para o administrador do restaurante
-    const PREMIUM = ['garcom', 'setores', 'relatorios'];
-    const telas = () => (admin ? ['mesas', 'caixa', 'cozinha', 'garcom', 'setores', 'equipe', 'esgotados', 'relatorios', 'editor', 'config'] : [sess.papel]).filter(x => !(cobr && cobr.situacao === 'limitado' && PREMIUM.includes(x)));
+    const PREMIUM = ['garcom', 'setores', 'relatorios', 'ia'];
+    const telas = () => (admin ? ['mesas', 'caixa', 'cozinha', 'garcom', 'setores', 'equipe', 'esgotados', 'relatorios', 'ia', 'editor', 'config'] : [sess.papel]).filter(x => !(cobr && cobr.situacao === 'limitado' && PREMIUM.includes(x)));
 
     let seq = 0;
     async function show() {
@@ -189,7 +208,7 @@
         return;
       }
       useCss(null);
-      const nav = h('nav', { class: 'nav' }, [['mesas', 'Mesas e QR'], ['caixa', 'Caixa'], ['cozinha', 'Cozinha'], ['garcom', 'Garçom'], ['setores', 'Setores'], ['equipe', 'Equipe'], ['esgotados', 'Esgotados'], ['relatorios', 'Relatórios'], ['editor', 'Editor de cardápio'], ['config', 'Configurações']]
+      const nav = h('nav', { class: 'nav' }, [['mesas', 'Mesas e QR'], ['caixa', 'Caixa'], ['cozinha', 'Cozinha'], ['garcom', 'Garçom'], ['setores', 'Setores'], ['equipe', 'Equipe'], ['esgotados', 'Esgotados'], ['relatorios', 'Relatórios'], ['ia', 'Assistente IA'], ['editor', 'Editor de cardápio'], ['config', 'Configurações']]
         .filter(([k]) => telas().includes(k)).map(([k, l]) => h('a', { href: '#/' + k, class: k === t ? 'on' : '' }, l)));
       const body = h('div', { class: t === 'editor' ? 'edwrap' : 'main' });
       const topEl = h('div', { class: 'top' }, h('img', { class: 'sym', src: BRAND.symbol, alt: BRAND.name }), h('b', {}, info.nome), nav, h('span', { class: 'sp' }), admin && verEl(), h('span', { class: 'mut' }, sess.usuario.nome), h('button', { class: 'btn sec sm', id: 'sair', onclick: () => sair() }, 'Sair'));
@@ -198,7 +217,7 @@
           : '⛔ Mensalidade em atraso há ' + cobr.dias + ' dias: garçom, setores, relatórios e impressão automática estão desativados. Pedidos, cozinha e caixa continuam funcionando. Regularize para voltar ao normal; o acesso é suspenso no 30º dia. Fale com o suporte.') : null;
       root.replaceChildren(...[topEl, aviso, body, t !== 'editor' && footEl()].filter(Boolean)); // (o DOM transformaria false em texto)
       if (t === 'editor') topEl.addEventListener('click', e => guardaEditor(e), true); // guardaEditor é definido depois, por pEditor
-      ({ mesas: pMesas, setores: pSetores, equipe: pEquipe, config: pConfig, esgotados: pEsgotados, relatorios: pRelatorios, editor: pEditor }[t])(body, call, info, sess);
+      ({ mesas: pMesas, setores: pSetores, equipe: pEquipe, config: pConfig, esgotados: pEsgotados, relatorios: pRelatorios, ia: pIA, editor: pEditor }[t])(body, call, info, sess);
     }
     // o administrador precisa aceitar os termos (e a cada nova versão): a tela fica por cima até o aceite
     const termosGate = async () => {
@@ -379,7 +398,8 @@
           h('div', {}, h('h3', {}, 'Mais vendidos'), r.mais_vendidos.length ? barras(r.mais_vendidos.map(x => ({ l: x.nome, v: x.qtd })), v => v + ' un.') : h('p', { class: 'mut' }, 'Sem vendas no período.')),
           h('div', {}, h('h3', {}, 'Menos vendidos'), r.menos_vendidos.length ? r.menos_vendidos.map(x => h('div', { class: 'bar' }, h('span', { class: 'bl' }, x.nome), h('span', { class: 'bv' }, x.qtd === 0 ? 'nenhuma venda' : x.qtd + ' un.'))) : h('p', { class: 'mut' }, 'Cardápio ainda não publicado.'))),
         h('h3', {}, 'Faturamento por forma de pagamento'), met.length ? met.map(k => h('div', { class: 'bar' }, h('span', { class: 'bl' }, METODO[k] || k), h('span', { class: 'bt' }, h('i', { style: 'width:' + ((a.por_metodo[k] || 0) / Math.max(1, a.faturamento) * 100) + '%' })), h('span', { class: 'bv' }, brl(a.por_metodo[k] || 0)), delta(a.por_metodo[k] || 0, b.por_metodo[k]))) : h('p', { class: 'mut' }, 'Sem pagamentos no período.'),
-        h('h3', {}, 'Itens que mais esgotam'), r.esgotados.length ? barras(r.esgotados.map(x => ({ l: x.nome, v: x.vezes })), v => v + (v === 1 ? ' vez' : ' vezes')) : h('p', { class: 'mut' }, 'Nenhum item marcado como esgotado no período (o registro começa a valer a partir desta versão).')].flat(Infinity).filter(Boolean));
+        h('h3', {}, 'Itens que mais esgotam'), r.esgotados.length ? barras(r.esgotados.map(x => ({ l: x.nome, v: x.vezes })), v => v + (v === 1 ? ' vez' : ' vezes')) : h('p', { class: 'mut' }, 'Nenhum item marcado como esgotado no período (o registro começa a valer a partir desta versão).'),
+        h('h3', {}, 'Pratos mais vistos em 3D'), (r.uso_3d || []).length ? r.uso_3d.map(x => h('div', { class: 'bar' }, h('span', { class: 'bl' }, x.nome), h('span', { class: 'bv' }, x.aberturas + (x.aberturas === 1 ? ' abertura' : ' aberturas') + ' · ' + x.ar + ' AR'))) : h('p', { class: 'mut' }, 'Nenhuma abertura de prato em 3D no período. "AR" conta os toques em "Ver na sua mesa".')].flat(Infinity).filter(Boolean));
     }
     async function carregar(k) {
       btns.forEach(x => x.classList.toggle('on', x.dataset.p === k));
@@ -389,6 +409,124 @@
     box.replaceChildren(h('div', { class: 'sec' }, h('h2', {}, 'Relatórios'),
       h('div', { class: 'row relbar' }, btns, h('span', { class: 'mut' }, 'ou'), de, h('span', { class: 'mut' }, 'até'), ate, h('button', { class: 'btn sm', type: 'button', id: 'rel-ok', onclick: () => { if (!de.value || !ate.value) return toast('Escolha as duas datas.'); carregar(''); } }, 'Ver')), out));
     btns[1].click();
+  }
+
+  /* ----- painel: assistente de IA (Gemini via Worker /api/ia, em streaming; a chave nunca chega ao navegador) ----- */
+  function pIA(box, call, info, sess) {
+    const SUG = ['Qual o melhor horário para fazer uma promoção?', 'Crie um combo com meus pratos mais vendidos', 'Quais pratos estão parados e o que fazer com eles?', 'Como aumentar o ticket médio?', 'Resuma como foram minhas vendas.'];
+    const PENSA = ['Lendo suas vendas…', 'Conferindo os horários de pico…', 'Procurando combinações…', 'Pensando em promoções…', 'Calculando preços…'];
+    const ONDA = '<svg viewBox="0 0 200 20" preserveAspectRatio="none" aria-hidden="true"><path d="M0 10Q25 0 50 10T100 10T150 10T200 10V20H0Z"/></svg>';
+    let hist = [], busy = false, dias = 30, ultima = '', ctrl = null, parou = false;
+    const log = h('div', { class: 'ia-log', 'aria-live': 'polite' });
+    const cota = h('span', { class: 'mut', id: 'ia-cota' }, '');
+    const ta = h('textarea', { id: 'ia-q', rows: 2, maxlength: 600, placeholder: 'Pergunte sobre suas vendas, combinações, promoções…' });
+    const send = h('button', { class: 'btn', id: 'ia-send', type: 'button' }, 'Perguntar');
+    const per = h('select', { id: 'ia-dias', title: 'Período dos dados' }, [[7, 'Últimos 7 dias'], [30, 'Últimos 30 dias'], [90, 'Últimos 90 dias']].map(([v, l]) => h('option', { value: v, selected: v === 30 }, l)));
+    per.addEventListener('change', () => { dias = Number(per.value); });
+    // ícone do MenuAzul com o mar se movendo (para quando a IA termina)
+    const mar = mini => { const m = h('span', { class: 'mar on' + (mini ? ' mini' : ''), 'aria-hidden': 'true' }, h('img', { class: 'mar-s', src: BRAND.symbol, alt: '' }), h('span', { class: 'mar-w w1' }), h('span', { class: 'mar-w w2' })); m.querySelectorAll('.mar-w').forEach(x => { x.innerHTML = ONDA; }); return m; };
+    // texto seguro: só **negrito** e listas com "-"; nada de HTML vindo da IA
+    const inline = t => String(t).split(/(\*\*[^*]+\*\*)/).map(x => /^\*\*[^*]+\*\*$/.test(x) ? h('b', {}, x.slice(2, -2)) : x);
+    const texto = t => { const out = []; let ul = null; String(t).split('\n').forEach(l => { const m = l.match(/^\s*[-*•]\s+(.*)/); if (m) { if (!ul) { ul = h('ul', {}); out.push(ul); } ul.append(h('li', {}, inline(m[1]))); } else { ul = null; if (l.trim()) out.push(h('p', {}, inline(l))); } }); return out; };
+    const msg = (cls, kids) => { const m = h('div', { class: 'ia-m ' + cls }, kids); log.append(m); m.scrollIntoView({ block: 'nearest' }); return m; };
+    const cotaTxt = (r, l) => { cota.textContent = r == null ? '' : 'Restam ' + r + ' de ' + l + ' perguntas esta semana'; if (!busy) send.disabled = r === 0; };
+    const setBusy = b => { busy = b; box.setAttribute('aria-busy', b ? 'true' : 'false'); send.textContent = b ? 'Parar' : 'Perguntar'; send.classList.toggle('sec', b); send.disabled = false; };
+
+    /* ----- ações propostas pela IA: só acontecem com o clique do dono, e dá para desfazer ----- */
+    const histBox = h('details', { class: 'ia-hist' }, h('summary', {}, 'Ações aplicadas pela IA'), h('div', { class: 'ia-hist-l' }));
+    function desfazerBtn(id, onOk) {
+      const b = h('button', { class: 'btn sec sm', type: 'button' }, '↩ Desfazer');
+      b.addEventListener('click', async () => { b.disabled = true; try { await call('admin_ia_desfazer', { p_acao: id }); onOk(); atualizaHist(); } catch (e) { b.disabled = false; toast(e.message); } });
+      return b;
+    }
+    function atualizaHist() {
+      call('admin_ia_acoes').then(l => {
+        const alvo = histBox.querySelector('.ia-hist-l'); histBox.hidden = !l.length;
+        alvo.replaceChildren(...l.map(a => h('div', { class: 'ia-hist-i' }, h('div', { class: 'g' }, h('b', {}, a.tipo === 'combo' ? '🍽️ Combo' : '🔥 Promoção'), h('p', {}, a.resumo), h('small', { class: 'mut' }, new Date(a.criado_em).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) + ' · ' + (a.desfeito ? 'desfeita' : a.encerrada ? 'encerrada' : 'ativa'))),
+          !a.desfeito && !a.encerrada ? desfazerBtn(a.id, () => {}) : null)));
+      }).catch(() => {});
+    }
+    function cartao(a) {
+      const ok = h('button', { class: 'btn sm', type: 'button' }, a.botao || 'Aplicar'), no = h('button', { class: 'btn sec sm', type: 'button' }, 'Agora não'), st = h('div', { class: 'ia-erro-t' });
+      const card = h('div', { class: 'ia-acao', 'data-tipo': a.tipo }, h('b', {}, (a.tipo === 'combo' ? '🍽️ ' : '🔥 ') + a.titulo), a.linhas.map(l => h('p', {}, l)), h('div', { class: 'row' }, ok, no), st);
+      no.addEventListener('click', () => card.remove());
+      ok.addEventListener('click', async () => {
+        ok.disabled = no.disabled = true; st.textContent = 'Aplicando…';
+        try {
+          const r = await call('admin_ia_acao', { p_tipo: a.tipo, p_params: a.params });
+          card.classList.add('feito');
+          card.replaceChildren(h('b', {}, '✅ Aplicado'), h('p', {}, r.resumo), h('p', { class: 'mut' }, 'Já vale no cardápio dos clientes. Se o Editor de cardápio estiver aberto em outra aba, recarregue-o antes de publicar de novo.'),
+            h('div', { class: 'row' }, desfazerBtn(r.id, () => card.replaceChildren(h('b', {}, '↩ Desfeito'), h('p', { class: 'mut' }, 'O cardápio voltou ao que era.')))));
+          atualizaHist();
+        } catch (e) { ok.disabled = no.disabled = false; st.textContent = e.message; }
+      });
+      return card;
+    }
+
+    /* ----- pergunta em streaming ----- */
+    async function perguntar(q, refaz) {
+      q = String(q || '').trim(); if (q.length < 2 || busy) return;
+      ultima = q; ta.value = ''; sug.remove(); log.querySelectorAll('.ia-m.erro').forEach(x => x.remove());
+      if (!refaz) msg('eu', q);
+      setBusy(true);
+      const fase = h('span', { class: 'pensa-t' }, PENSA[0]); let pi = 0;
+      const rod = setInterval(() => { pi = (pi + 1) % PENSA.length; fase.classList.remove('in'); void fase.offsetWidth; fase.textContent = PENSA[pi]; fase.classList.add('in'); }, 2400);
+      const bol = msg('ia pensa', [mar(false), fase]);
+      let acc = '', txtEl = null, avatar = null, caret = null, raf = 0, fim = false, erro = null, cards = [];
+      const desenha = () => { raf = 0; if (!txtEl) return; txtEl.replaceChildren(...texto(acc)); if (!fim) { caret = h('span', { class: 'caret' }); (txtEl.lastElementChild || txtEl).append(caret); } bol.scrollIntoView({ block: 'nearest' }); };
+      const comecou = () => { if (txtEl) return; clearInterval(rod); bol.className = 'ia-m ia'; avatar = mar(true); txtEl = h('div', { class: 'ia-txt' }); bol.replaceChildren(avatar, txtEl); };
+      ctrl = new AbortController(); let dog = 0; const arma = () => { clearTimeout(dog); dog = setTimeout(() => ctrl.abort(), 40000); }; arma();
+      let exp = false; parou = false;
+      try {
+        const r = await fetch('/api/ia', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: sess.token, pergunta: q, dias, historico: hist }), signal: ctrl.signal });
+        if (!(r.headers.get('content-type') || '').includes('event-stream')) {
+          let j = {}; try { j = await r.json(); } catch (e) { /* sem corpo */ }
+          if (r.status === 401) exp = true;
+          erro = { erro: j.error || 'Não foi possível responder agora. Tente de novo.', detalhe: j.detalhe, restante: j.restante, limite: j.limite, semTentar: r.status === 429 || r.status === 403 };
+        } else {
+          const rd = r.body.getReader(), dec = new TextDecoder(); let buf = '';
+          for (;;) {
+            const { done, value } = await rd.read(); if (done) break; arma();
+            buf += dec.decode(value, { stream: true });
+            let k; while ((k = buf.indexOf('\n\n')) >= 0) {
+              const bloco = buf.slice(0, k); buf = buf.slice(k + 2);
+              const l = bloco.split('\n').find(x => x.startsWith('data:')); if (!l) continue;
+              let e; try { e = JSON.parse(l.slice(5)); } catch (x) { continue; }
+              if (e.ini) cotaTxt(e.restante, e.limite);
+              else if (e.t) { comecou(); acc += e.t; if (!raf) raf = requestAnimationFrame(desenha); }
+              else if (e.acao) cards.push(e.acao);
+              else if (e.fim) { fim = true; cotaTxt(e.restante, e.limite); }
+              else if (e.erro) erro = e;
+            }
+          }
+          if (!fim && !erro) erro = { erro: 'A conexão caiu no meio da resposta.', parcial: !!acc };
+        }
+      } catch (e) {
+        if (!fim && !erro) erro = { erro: ctrl.signal.aborted && parou ? 'Você interrompeu a resposta.' : ctrl.signal.aborted ? 'A IA demorou demais para responder.' : 'Sem conexão. Tente de novo.', parcial: !!acc };
+      } finally { clearTimeout(dog); clearInterval(rod); if (raf) cancelAnimationFrame(raf); }
+      fim = true;
+      if (exp) { bol.remove(); setBusy(false); return call('admin_ia_status').catch(() => {}); } // sessão expirada: o painel volta para o login
+      if (!acc && !erro) { if (cards.length) { comecou(); acc = 'Preparei esta sugestão para você:'; } else erro = { erro: 'A IA não trouxe resposta. Tente reformular a pergunta.' }; }
+      if (avatar) avatar.classList.remove('on');
+      if (txtEl) { txtEl.replaceChildren(...texto(acc)); }
+      if (erro && !acc) bol.remove();
+      if (acc && !erro) { hist.push({ role: 'user', text: q }, { role: 'model', text: acc }); hist = hist.slice(-6); cards.forEach(c => log.append(cartao(c))); }
+      if (erro) {
+        if (erro.restante != null) cotaTxt(erro.restante, erro.limite);
+        const b = h('button', { class: 'btn sec sm', type: 'button' }, '↻ Tentar de novo'); b.addEventListener('click', () => perguntar(ultima, true));
+        msg('erro', [erro.parcial || acc ? 'A resposta ficou incompleta. ' : '', erro.erro, erro.detalhe ? h('small', { class: 'mut', style: 'display:block;margin-top:6px;word-break:break-word' }, 'Detalhe técnico: ' + erro.detalhe) : null, erro.semTentar ? null : h('div', { class: 'row', style: 'margin-top:8px' }, b)]);
+      }
+      setBusy(false);
+      call('admin_ia_status').then(st => cotaTxt(st.restante, st.limite)).catch(() => {}); ta.focus();
+    }
+    send.addEventListener('click', () => { if (busy) { parou = true; if (ctrl) ctrl.abort(); return; } perguntar(ta.value); });
+    ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!busy) perguntar(ta.value); } });
+    const sug = h('div', { class: 'ia-sug' }, SUG.map(t => h('button', { type: 'button', class: 'btn sec sm', onclick: () => perguntar(t) }, t)));
+    box.replaceChildren(h('div', { class: 'sec' }, h('h2', {}, 'Assistente IA'),
+      h('p', { class: 'mut' }, 'Pergunte sobre suas vendas e peça ideias de combinações e promoções; a IA pode propor um combo ou uma promoção temporária e você aplica com um clique (e desfaz quando quiser). A IA lê apenas números do seu restaurante (vendas, horários, pratos), sem nomes, telefones ou endereços de clientes. Confira sempre com a sua margem de lucro.'),
+      h('div', { class: 'row' }, per, cota), log, sug, h('div', { class: 'ia-in' }, ta, send), histBox));
+    histBox.hidden = true; atualizaHist();
+    call('admin_ia_status').then(st => { cotaTxt(st.restante, st.limite); if (st.limite === 0) { send.disabled = true; log.append(h('div', { class: 'ia-m erro' }, 'O assistente de IA não está ativo neste restaurante. Fale com o suporte.')); } }).catch(() => {});
   }
 
   /* ----- painel: editor de cardápio (editor.html existente, só administradores) ----- */

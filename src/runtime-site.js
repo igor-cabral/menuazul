@@ -90,7 +90,20 @@ function siteRuntime() {
   paint(); setInterval(paint, 60000);
 
   /* ---------- visualizador 3D / AR (model-viewer, carregado só no primeiro toque) ---------- */
-  var M3D = DATA.m3d || {}, mvPromise = null;
+  var M3D = DATA.m3d || {}, mvPromise = null, T3 = DATA.t3 || null, apiT = null;
+  function track(id, tipo) { // conta a abertura do 3D / o toque em "Ver na sua mesa" (anônimo, só no site publicado)
+    if (!T3 || typeof makeApi !== 'function') return;
+    try { apiT = apiT || makeApi(T3.url, T3.key); apiT('publico_3d_evento', { p_slug: T3.slug, p_item: id, p_tipo: tipo }).catch(function () {}); } catch (e) {}
+  }
+  function orderBtn(id) { // botão de pedido que o cardápio já tem para este prato (carrinho ou WhatsApp)
+    var th = d.querySelectorAll('[data-3d]');
+    for (var i = 0; i < th.length; i++) {
+      if (th[i].getAttribute('data-3d') !== id) continue;
+      var art = th[i].closest('.item');
+      return art ? (art.querySelector('.add') || art.querySelector('a.order')) : null;
+    }
+    return null;
+  }
   function loadMV() {
     if (window.customElements && customElements.get('model-viewer')) return Promise.resolve();
     if (mvPromise) return mvPromise;
@@ -110,6 +123,7 @@ function siteRuntime() {
   }
   function open3d(id) {
     var m = M3D[id]; if (!m || !m.m) return;
+    track(id, 'abrir');
     var ov = el('div', { class: 'ov' }), sh = el('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true' });
     function close() { ov.remove(); if (!d.querySelector('.ov')) d.body.classList.remove('noscroll'); d.removeEventListener('keydown', onKey); }
     function onKey(e) { if (e.key === 'Escape') close(); }
@@ -129,11 +143,12 @@ function siteRuntime() {
       mv.setAttribute('camera-controls', ''); mv.setAttribute('auto-rotate', ''); mv.setAttribute('touch-action', 'pan-y');
       mv.setAttribute('shadow-intensity', '1'); mv.setAttribute('exposure', '1.05');
       mv.setAttribute('ar', ''); mv.setAttribute('ar-modes', 'webxr scene-viewer quick-look'); mv.setAttribute('ar-scale', 'fixed'); mv.setAttribute('ar-placement', 'floor');
-      var ar = el('button', { class: 'v3d-ar', type: 'button', text: 'Ver na sua mesa', hidden: true, onclick: function () { try { mv.activateAR(); } catch (e) {} } });
+      var ar = el('button', { class: 'v3d-ar', type: 'button', text: 'Ver na sua mesa', hidden: true, onclick: function () { track(id, 'ar'); try { mv.activateAR(); } catch (e) {} } });
       var hint = el('p', { class: 'v3d-hint', text: 'Arraste para girar · pince para aproximar' });
       mv.addEventListener('load', function () { if (mv.canActivateAR) { ar.hidden = false; hint.textContent = 'Arraste para girar · toque em “Ver na sua mesa” e aponte para a mesa'; } });
       mv.addEventListener('error', function () { stage.textContent = 'Não foi possível carregar o modelo 3D.'; if (mv.parentNode) mv.remove(); });
-      stage.replaceWith(mv); sh.appendChild(ar); sh.appendChild(hint);
+      var ob = orderBtn(id), add = ob ? el('button', { class: 'v3d-add', type: 'button', text: ob.classList.contains('add') ? 'Adicionar ao pedido' : 'Pedir pelo WhatsApp', onclick: function () { close(); ob.click(); } }) : null;
+      stage.replaceWith(mv); if (add) sh.appendChild(add); sh.appendChild(ar); sh.appendChild(hint);
     }, function () { stage.textContent = 'Não foi possível carregar o visualizador 3D. Verifique sua conexão.'; });
   }
   d.addEventListener('click', function (e) {
@@ -141,22 +156,66 @@ function siteRuntime() {
     if (b) { e.preventDefault(); open3d(b.getAttribute('data-3d')); }
   });
 
+  /* ---------- prévia 3D girando no lugar da foto (só cards visíveis, no máximo 3 por vez) ---------- */
+  (function live3d() {
+    var cards = d.querySelectorAll('.thumb3d');
+    if (!cards.length || !('IntersectionObserver' in window)) return;
+    var net = navigator.connection || {};
+    if (net.saveData || /^(slow-2g|2g|3g)$/.test(net.effectiveType || '')) return; // internet lenta ou economia de dados: fica a foto
+    if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var MAX = 3, want = [], on = [], ready = false;
+    function off(b) {
+      var i = on.indexOf(b); if (i < 0) return;
+      on.splice(i, 1); b.classList.remove('live');
+      var mv = b.querySelector('model-viewer'); if (mv) mv.remove(); // libera o contexto WebGL
+    }
+    function start(b) {
+      var m = M3D[b.getAttribute('data-3d')]; if (!m || !m.m) return;
+      on.push(b);
+      var mv = d.createElement('model-viewer');
+      mv.setAttribute('src', m.m); mv.setAttribute('auto-rotate', ''); mv.setAttribute('rotation-per-second', '35deg');
+      mv.setAttribute('disable-zoom', ''); mv.setAttribute('disable-pan', ''); mv.setAttribute('interaction-prompt', 'none');
+      mv.setAttribute('camera-orbit', '0deg 68deg auto'); mv.setAttribute('shadow-intensity', '0.5'); mv.setAttribute('exposure', '1.05');
+      mv.setAttribute('aria-hidden', 'true'); mv.setAttribute('tabindex', '-1');
+      mv.addEventListener('load', function () { if (mv.parentNode) b.classList.add('live'); });
+      mv.addEventListener('error', function () { off(b); });
+      b.appendChild(mv);
+    }
+    function pump() { if (!ready) return; for (var i = 0; i < want.length && on.length < MAX; i++) if (on.indexOf(want[i]) < 0) start(want[i]); }
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) {
+        var b = e.target, i = want.indexOf(b);
+        if (e.isIntersecting) { if (i < 0) want.push(b); } else { if (i >= 0) want.splice(i, 1); off(b); }
+      });
+      want.sort(function (a, b) { return a.getBoundingClientRect().top - b.getBoundingClientRect().top; });
+      pump();
+    }, { threshold: 0.5 });
+    [].forEach.call(cards, function (c) { io.observe(c); });
+    function go() { loadMV().then(function () { ready = true; pump(); }, function () {}); }
+    if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 2500 }); else setTimeout(go, 1200); // depois que o cardápio já apareceu
+  })();
+
   /* ---------- carrinho ---------- */
   var C = DATA.cart, SYS = DATA.sys || null, MESA = SYS ? SYS.slug + ':' + SYS.codigo : '';
   if (C) cart();
 
   function cart() {
     var MM = !!SYS; // modo mesa
-    if (!MM && !C.wa) { [].forEach.call(d.querySelectorAll('.add'), function (b) { b.remove(); }); return; }
+    var DLV = DATA.dlv || null; // delivery/retirada direto no sistema (KDS e caixa)
+    if (!MM && !C.wa && !DLV) { [].forEach.call(d.querySelectorAll('.add'), function (b) { b.remove(); }); return; }
 
     var KEY = 'gc-cart:' + (MM ? 'm:' + MESA : location.pathname), lines = [], info = {};
     try { var sv = JSON.parse(localStorage.getItem(KEY) || '{}'); lines = sv.lines || []; info = sv.info || {}; } catch (e) {}
     function save() { try { localStorage.setItem(KEY, JSON.stringify({ lines: lines, info: info })); } catch (e) {} }
+    // promoção temporária: desconto % no preço base/opção (não nos adicionais), em centavos inteiros (igual ao servidor, que é quem manda)
+    function prAtivo(pr) { return !!pr && Date.now() < pr.ate && (!pr.w || inWin(pr.w)); }
+    function comDesc(p, pr) { return prAtivo(pr) ? Math.round(Math.round(p * 100) * (100 - pr.p) / 100) / 100 : p; }
     function unit(l) {
       var it = DATA.items[l.id]; if (!it) return null;
       var p = it.p;
       if (it.v.length) { var v = null; it.v.forEach(function (x) { if (x.l === l.v) v = x; }); if (!v) return null; p = v.p; }
       if (p == null) return null;
+      p = comDesc(p, it.pr);
       (l.a || []).forEach(function (al) { it.a.forEach(function (x) { if (x.l === al) p += x.p; }); });
       return p;
     }
@@ -204,16 +263,60 @@ function siteRuntime() {
       });
     }
     applyWin(); setInterval(applyWin, 60000);
+    // vitrine das promoções: preço antigo riscado + selo; vence sozinha
+    function applyPromo() {
+      [].forEach.call(d.querySelectorAll('article[data-pr]'), function (a) {
+        var pr; try { pr = JSON.parse(a.getAttribute('data-pr')); } catch (e) { return; }
+        var on = prAtivo(pr), vivo = Date.now() < pr.ate;
+        [].forEach.call(a.querySelectorAll('[data-p]'), function (e) {
+          var n = Number(e.getAttribute('data-p')); e.textContent = '';
+          if (on) { var s = d.createElement('s'); s.textContent = money(n); e.appendChild(s); e.appendChild(d.createTextNode(money(comDesc(n, pr)))); } else e.textContent = money(n);
+        });
+        var tag = a.querySelector('.promo-tag'); if (!tag) return;
+        tag.hidden = !vivo;
+        if (vivo) tag.textContent = on ? '🔥 -' + pr.p + '% até ' + new Date(pr.ate).toLocaleString('pt-BR', { timeZone: DATA.tz || 'America/Sao_Paulo', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }).replace(',', ' às')
+          : '🕒 -' + pr.p + '% ' + winText(pr.w);
+      });
+    }
+    applyPromo(); setInterval(applyPromo, 30000);
     function fee() { return (!MM && info.type === 'delivery') ? C.fee : 0; }
     function dedupe() { var out = []; lines.forEach(function (l) { var f = null; out.forEach(function (x) { if (key(x) === key(l)) f = x; }); if (f) f.q += l.q; else out.push(l); }); lines = out; }
     // sugestões do carrinho: o que mais sai junto com o que já está no pedido (histórico do restaurante), depois os mais pedidos
-    function sugestoes() {
-      var pop = DATA.pop; if (!pop || !lines.length) return [];
-      var no = {}, seen = {}, out = []; lines.forEach(function (l) { no[l.id] = 1; });
+    // ordem: 1) "combina com" definido pelo restaurante, 2) o que os clientes mais pedem junto, 3) mais pedidos de OUTRA categoria, 4) mais pedidos
+    // base = itens que originam a sugestão (o carrinho, ou o pedido que acabou de ser enviado); nunca sugere o que já está no carrinho ou já foi pedido
+    function sugestoes(base, jaFoi) {
+      base = base || lines; if (!base.length) return [];
+      var pop = DATA.pop || {}, no = {}, seen = {}, out = [], cats = {};
+      base.forEach(function (l) { no[l.id] = 1; var it = DATA.items[l.id]; if (it && it.g != null) cats[it.g] = 1; });
+      lines.forEach(function (l) { no[l.id] = 1; }); (jaFoi || []).forEach(function (id) { no[id] = 1; });
       function push(id) { var it = DATA.items[id]; if (!seen[id] && !no[id] && it && it.v.length <= 1 && unit({ id: id, v: it.v.length ? it.v[0].l : '', a: [] }) != null) { seen[id] = 1; out.push(id); } }
-      lines.forEach(function (l) { ((pop.juntos || {})[l.id] || []).forEach(push); });
-      Object.keys(pop.qtd || {}).sort(function (a, b) { return pop.qtd[b] - pop.qtd[a]; }).forEach(push);
+      base.forEach(function (l) { ((DATA.items[l.id] || {}).s || []).forEach(push); });
+      base.forEach(function (l) { ((pop.juntos || {})[l.id] || []).forEach(push); });
+      var top = Object.keys(pop.qtd || {}).sort(function (a, b) { return pop.qtd[b] - pop.qtd[a]; });
+      top.filter(function (id) { return DATA.items[id] && !cats[DATA.items[id].g]; }).forEach(push);
+      top.forEach(push);
       return out.slice(0, 3);
+    }
+    // logo depois de enviar o pedido da mesa: "combina com o que você pediu" (1 toque leva ao carrinho para enviar)
+    var posEl = null, posT = 0;
+    function posClose() { clearTimeout(posT); if (posEl) { posEl.remove(); posEl = null; } }
+    function jaPediuIds() {
+      var ids = {}, nomes = {}; Object.keys(DATA.items).forEach(function (id) { nomes[DATA.items[id].n] = id; });
+      ((S.est && S.est.pedidos) || []).forEach(function (p) { if (p.status !== 'cancelado') (p.itens || []).forEach(function (i) { if (nomes[i.nome]) ids[nomes[i.nome]] = 1; }); });
+      return Object.keys(ids);
+    }
+    function posSugestao(sent) {
+      posClose(); if (!sent || !sent.length) return;
+      var ids = sugestoes(sent, jaPediuIds()); if (!ids.length) return;
+      var first = DATA.items[sent[0].id], nome = first ? first.n : 'o seu pedido';
+      posEl = el('div', { class: 'pos', role: 'dialog', 'aria-label': 'Sugestões' }, [
+        el('div', { class: 'pos-h' }, [el('b', { text: 'Combina com ' + nome + (sent.length > 1 ? ' e o resto 😋' : ' 😋') }), el('button', { type: 'button', 'aria-label': 'Fechar', text: '✕', onclick: posClose })]),
+        el('div', { class: 'sug-r' }, ids.map(function (id) {
+          var it = DATA.items[id], v = it.v.length ? it.v[0] : null;
+          return el('div', { class: 'sug-i', 'data-pos': id }, [el('b', { text: it.n }), el('span', { text: money(unit({ id: id, v: v ? v.l : '', a: [] })) }),
+            el('button', { type: 'button', text: '+ Pedir também', onclick: function () { posClose(); add({ id: id, v: v ? v.l : '', a: [], q: 1, o: '', src: 'sugestao' }); bar(); cartSheetMesa(); } })]);
+        }))]);
+      d.body.appendChild(posEl); posT = setTimeout(posClose, 30000);
     }
     function sugBox(onChange) {
       var box = el('div', { class: 'sug' });
@@ -223,7 +326,7 @@ function siteRuntime() {
         box.appendChild(el('h4', { text: 'Que tal adicionar?' }));
         box.appendChild(el('div', { class: 'sug-r' }, ids.map(function (id) {
           var it = DATA.items[id], v = it.v.length ? it.v[0] : null;
-          return el('div', { class: 'sug-i', 'data-sug': id }, [el('b', { text: it.n }), el('span', { text: money(v ? v.p : it.p) }),
+          return el('div', { class: 'sug-i', 'data-sug': id }, [el('b', { text: it.n }), el('span', { text: money(unit({ id: id, v: v ? v.l : '', a: [] })) }),
             el('button', { type: 'button', text: '+ Adicionar', onclick: function () { add({ id: id, v: v ? v.l : '', a: [], q: 1, o: '', src: 'sugestao' }); onChange(); } })]);
         })));
       };
@@ -231,7 +334,7 @@ function siteRuntime() {
     }
 
     /* ----- estado do modo mesa ----- */
-    var api = MM ? makeApi(SYS.url, SYS.key) : null;
+    var api = MM ? makeApi(SYS.url, SYS.key) : DLV ? makeApi(DLV.url, DLV.key) : null;
     var SKEY = 'gc-mesa:' + MESA;
     var S = { info: null, sess: null, est: null, fatal: '', offline: false, ended: false, asked: false, render: null, prev: null };
     var LBL = { novo: 'Enviado', preparando: 'Preparando', pronto: 'Pronto!', entregue: 'Entregue', cancelado: 'Cancelado' };
@@ -244,12 +347,16 @@ function siteRuntime() {
     var nEl = el('span', { class: 'n', text: '0' }), tEl = el('b', { class: 't', text: '' }), ordN = el('span', { class: 'n', text: '', hidden: true });
     var cartBtn = el('button', { type: 'button', class: 'cb-cart', onclick: function () { if (MM) cartSheetMesa(); else cartSheet(); } }, [el('span', {}, [nEl, ' Ver pedido']), tEl]);
     var ordBtn = MM ? el('button', { type: 'button', class: 'cb-ord', 'aria-label': 'Pedidos da mesa', onclick: ordersSheet }, ['🧾 Pedidos ', ordN]) : null;
-    var barEl = el('div', { class: 'cartbar', hidden: true }, [ordBtn, cartBtn]);
+    var TKEY = 'gc-dlv:' + (DLV ? DLV.slug : ''), trk = null;
+    try { trk = JSON.parse(localStorage.getItem(TKEY) || 'null'); } catch (e) {}
+    var trkBtn = DLV ? el('button', { type: 'button', class: 'cb-ord', id: 'track-btn', hidden: !trk, onclick: function () { if (trk) trackSheet(trk); } }, ['🧾 Meu pedido']) : null;
+    var barEl = el('div', { class: 'cartbar', hidden: true }, [ordBtn, trkBtn, cartBtn]);
     d.body.appendChild(barEl);
     function bar() {
       var n = count();
       cartBtn.hidden = !n; nEl.textContent = String(n); tEl.textContent = money(sub());
-      barEl.hidden = MM ? !S.sess : !n;
+      if (trkBtn) trkBtn.hidden = !trk;
+      barEl.hidden = MM ? !S.sess : (DLV ? (!n && !trk) : !n);
     }
     bar();
 
@@ -356,10 +463,12 @@ function siteRuntime() {
     /* ================= modo WhatsApp ================= */
     function cartSheet() {
       overlay(function (sh, close) {
-        if (!info.type || !C.types.some(function (t) { return t.k === info.type; })) info.type = C.types[0].k;
+        var TYPES = DLV ? C.types.filter(function (t) { return t.k !== 'dinein'; }) : C.types;
+        if (!TYPES.length) TYPES = [{ k: 'pickup', l: 'Retirada' }];
+        if (!info.type || !TYPES.some(function (t) { return t.k === info.type; })) info.type = TYPES[0].k;
         sh.appendChild(head('Seu pedido', close));
         var linesBox = el('div'), totals = el('div', { class: 'tot' }), notes = el('div'), err = el('div', { class: 'warn', hidden: true });
-        var send = el('button', { class: 'send', type: 'button' }, ['Enviar pedido pelo WhatsApp']);
+        var send = el('button', { class: 'send', id: 'send-order', type: 'button' }, [DLV ? 'Enviar pedido' : 'Enviar pedido pelo WhatsApp']);
         var sug = sugBox(function () { fillLines(linesBox, renderTotals); renderTotals(); });
         var st = status();
         if (st && !st.open) sh.appendChild(el('div', { class: 'warn', text: 'Estamos fechados agora. Você pode enviar o pedido e ele será respondido quando abrirmos.' }));
@@ -387,7 +496,7 @@ function siteRuntime() {
           chgF.hidden = !/dinheiro/i.test(info.pay || '');
           renderTotals();
         }
-        C.types.forEach(function (ty) {
+        TYPES.forEach(function (ty) {
           var r = el('input', { type: 'radio', name: 'ty' }); r.checked = info.type === ty.k;
           var lb = el('label', { class: info.type === ty.k ? 'on' : '' }, [r, ty.l]);
           r.addEventListener('change', function () { info.type = ty.k; save(); [].forEach.call(tbox.children, function (x) { x.classList.remove('on'); }); lb.classList.add('on'); sync(); });
@@ -398,7 +507,9 @@ function siteRuntime() {
 
         sh.appendChild(linesBox); sh.appendChild(sug);
         sh.appendChild(el('button', { class: 'link', type: 'button', text: 'Adicionar mais itens', onclick: close }));
+        var telI = bind(el('input', { type: 'tel', id: 'cf-tel', autocomplete: 'tel', inputmode: 'tel', placeholder: '(47) 99999-9999' }), 'tel');
         sh.appendChild(field('Seu nome', nameI));
+        if (DLV) sh.appendChild(field('Telefone (WhatsApp)', telI));
         sh.appendChild(el('div', { class: 'fld' }, ['Como você quer receber?', tbox]));
         sh.appendChild(addrF);
         if (C.pays.length) { sh.appendChild(field('Forma de pagamento', payI)); sh.appendChild(chgF); }
@@ -411,10 +522,29 @@ function siteRuntime() {
         send.addEventListener('click', function () {
           var miss = [];
           if (!(info.name || '').trim()) miss.push('seu nome');
+          if (DLV && String(info.tel || '').replace(/\D/g, '').length < 10) miss.push('o telefone com DDD');
           if (info.type === 'delivery' && !(info.addr || '').trim()) miss.push('o endereço de entrega');
           if (C.pays.length && !info.pay) miss.push('a forma de pagamento');
           if (miss.length) { err.hidden = false; err.textContent = 'Preencha ' + miss.join(', ') + '.'; return; }
           err.hidden = true;
+          if (DLV) {
+            send.disabled = true; send.textContent = 'Enviando…';
+            api('publico_pedir_delivery', {
+              p_slug: DLV.slug, p_canal: info.type === 'delivery' ? 'delivery' : 'retirada', p_nome: info.name, p_tel: info.tel,
+              p_endereco: info.type === 'delivery' ? (info.addr || '') : '', p_pagto: info.pay || '', p_troco: /dinheiro/i.test(info.pay || '') ? (info.change || '') : '',
+              p_obs: info.notes || '',
+              p_itens: lines.map(function (l) { return { id: l.id, v: l.v || '', a: l.a || [], q: l.q, o: l.o || '', src: l.src || undefined }; })
+            }).then(function (r) {
+              var rec = { token: r.cliente_token, numero: r.numero, canal: r.canal };
+              try { localStorage.setItem(TKEY, JSON.stringify(rec)); } catch (e) {}
+              trk = rec;
+              lines.length = 0; info.notes = ''; save(); bar(); close(); trackSheet(rec);
+            }, function (e) {
+              send.disabled = false; send.textContent = 'Enviar pedido';
+              err.hidden = false; err.textContent = e.status ? e.message : 'Sem conexão. Seu pedido não foi enviado, tente de novo.';
+            });
+            return;
+          }
           var url = 'https://wa.me/' + C.wa + '?text=' + encodeURIComponent(message());
           var w = window.open(url, '_blank');
           if (!w) location.href = url;
@@ -443,6 +573,48 @@ function siteRuntime() {
       if (info.notes) out.push('*Observações:* ' + info.notes);
       return out.join('\n');
     }
+
+    /* ================= acompanhamento do pedido de delivery/retirada ================= */
+    function trackSheet(rec) {
+      var LBLD = { novo: 'Recebido', preparando: 'Em preparo', pronto: rec.canal === 'delivery' ? 'Pronto, saindo para entrega' : 'Pronto para retirar!', entregue: rec.canal === 'delivery' ? 'Saiu para entrega' : 'Retirado', cancelado: 'Cancelado' };
+      var tm = null, gone = false;
+      overlay(function (sh, close) {
+        var box = el('div');
+        sh.appendChild(head('Pedido #' + rec.numero, close)); sh.appendChild(box);
+        function done() { trk = null; try { localStorage.removeItem(TKEY); } catch (e) {} bar(); }
+        function draw(est) {
+          box.textContent = '';
+          if (est.comanda.status !== 'aberta') {
+            box.appendChild(el('div', { class: 'warn ok', text: '✓ Pedido concluído. Obrigado pela preferência! 💛' }));
+            done(); gone = true; return;
+          }
+          box.appendChild(el('p', { class: 'muted', text: rec.canal === 'delivery' ? 'Entrega' : 'Retirada no local' }));
+          est.pedidos.forEach(function (p) {
+            box.appendChild(el('div', { class: 'ord' + (p.status === 'cancelado' ? ' cx' : '') }, [
+              el('div', { class: 'ord-top' }, [el('b', { text: '#' + p.numero + (p.setor ? ' · ' + p.setor : '') }), el('span', { class: 'pill ' + p.status, text: LBLD[p.status] || p.status })]),
+              el('div', { class: 'ord-items' }, p.itens.map(function (i) { return el('div', { class: 'oi' }, [el('span', { text: itemText(i) }), el('span', { text: money(i.preco_unit * i.qtd) })]); }))]));
+          });
+          var t = est.totais, rows = [el('div', {}, [el('span', { text: 'Subtotal' }), el('span', { text: money(Number(t.subtotal)) })])];
+          if (Number(t.taxa_entrega)) rows.push(el('div', {}, [el('span', { text: 'Taxa de entrega' }), el('span', { text: money(Number(t.taxa_entrega)) })]));
+          rows.push(el('div', { class: 'g' }, [el('span', { text: 'Total' }), el('span', { text: money(Number(t.total)) })]));
+          box.appendChild(el('div', { class: 'tot' }, rows));
+          if (est.pedidos.every(function (p) { return p.status === 'cancelado'; })) box.appendChild(el('div', { class: 'warn', text: 'O restaurante cancelou este pedido. Fale com ele para saber o motivo.' }));
+          if (C.wa) box.appendChild(el('a', { class: 'send alt', id: 'track-wa', href: 'https://wa.me/' + C.wa + '?text=' + encodeURIComponent('Olá! Sobre o meu pedido #' + rec.numero + ' feito pelo cardápio.'), target: '_blank', rel: 'noopener', text: 'Falar com o restaurante no WhatsApp' }));
+        }
+        function load() {
+          if (gone) return;
+          api('publico_estado', { p_cliente_token: rec.token }).then(draw, function (e) {
+            if (/sessao_invalida/.test(e.message)) { box.textContent = ''; box.appendChild(el('p', { class: 'none', text: 'Não encontramos mais este pedido.' })); done(); gone = true; }
+          }).then(function () { if (!gone) tm = setTimeout(load, 6000); });
+        }
+        box.appendChild(el('p', { class: 'none', text: 'Carregando…' })); load();
+      }, function () { gone = true; clearTimeout(tm); });
+    }
+    function itemText(i) {
+      return i.qtd + 'x ' + i.nome + (i.variante ? ' (' + i.variante + ')' : '') + (i.adicionais && i.adicionais.length ? ' + ' + i.adicionais.map(function (a) { return a.l; }).join(', ') : '');
+    }
+    if (DLV && trk) trackSheetSoon();
+    function trackSheetSoon() { /* não abre sozinho: o cliente toca em "Meu pedido" */ }
 
     if (!MM) return;
 
@@ -525,7 +697,9 @@ function siteRuntime() {
             p_cliente_token: S.sess.token, p_obs: info.notes || '',
             p_itens: lines.map(function (l) { return { id: l.id, v: l.v || '', a: l.a || [], q: l.q, o: l.o || '', src: l.src || undefined }; })
           }).then(function (r) {
+            var enviado = lines.slice();
             lines.length = 0; info.notes = ''; save(); bar(); close();
+            setTimeout(function () { posSugestao(enviado); }, 900);
             toast((r.pedidos && r.pedidos.length > 1 ? 'Pedidos ' + r.pedidos.map(function (x) { return '#' + x.numero + (x.setor ? ' (' + x.setor + ')' : ''); }).join(' e ') + ' enviados! 🍳' : 'Pedido #' + r.numero + ' enviado! 🍳'));
             refresh();
           }, function (e) {
